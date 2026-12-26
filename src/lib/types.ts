@@ -10,6 +10,27 @@ export type CallPhase =
   | 'connected'
   | 'ended';
 
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+  username: string;
+  about: string;
+  avatarHue: number;
+  online?: boolean;
+  lastSeen?: number;
+}
+
+export interface DirectoryUser {
+  id: string;
+  name: string;
+  username: string;
+  about: string;
+  avatarHue: number;
+  online: boolean;
+  lastSeen: number;
+}
+
 export interface Msg {
   id: string;
   sender: 'me' | 'other';
@@ -19,6 +40,7 @@ export interface Msg {
   time: string;
   type?: 'text' | 'audio' | 'image' | 'call';
   audioUrl?: string;
+  imageUrl?: string;
   duration?: string;
   reactions?: string[];
   replyPreview?: string;
@@ -26,13 +48,17 @@ export interface Msg {
 
 export interface ChatThread {
   id: string;
+  type: 'direct' | 'group';
   name: string;
-  isGroup?: boolean;
+  username?: string;
+  otherUserId?: string;
   online?: boolean;
-  lastSeen: string;
+  lastSeen?: number;
+  memberCount?: number;
+  members?: string[];
   unread: number;
+  lastMessage: string;
   lastTime: string;
-  members?: number;
   hue: number;
   messages: Msg[];
 }
@@ -48,6 +74,28 @@ export interface CallLogEntry {
   createdAt: number;
 }
 
+export interface StatusItem {
+  id: string;
+  userId: string;
+  userName: string;
+  username: string;
+  text: string;
+  bg: string;
+  createdAt: number;
+  expiresAt: number;
+  viewers: string[];
+}
+
+export interface FeedPost {
+  id: string;
+  userId: string;
+  userName: string;
+  username: string;
+  text: string;
+  likes: string[];
+  createdAt: number;
+}
+
 export interface PeerSummary {
   peerId: string;
   name: string;
@@ -60,6 +108,7 @@ export interface RtcConfigResponse {
   turnConfigured: boolean;
   livekitConfigured: boolean;
   livekitUrl: string | null;
+  brevoConfigured?: boolean;
 }
 
 export interface ActiveCallSession {

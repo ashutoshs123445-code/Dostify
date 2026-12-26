@@ -35,6 +35,9 @@ const CLOUDINARY_API_KEY = (process.env.CLOUDINARY_API_KEY || '').trim();
 const CLOUDINARY_API_SECRET = (process.env.CLOUDINARY_API_SECRET || '').trim();
 const CLOUDINARY_FOLDER_PREFIX = (process.env.CLOUDINARY_FOLDER_PREFIX || 'dostify').replace(/^\/+|\/+$/g, '');
 
+const BREVO_API_KEY = (process.env.BREVO_API_KEY || '').trim();
+const BREVO_SENDER_EMAIL = (process.env.BREVO_SENDER_EMAIL || '').trim();
+const BREVO_SENDER_NAME = (process.env.BREVO_SENDER_NAME || 'Dostify').trim();
 const RESEND_API_KEY = (process.env.RESEND_API_KEY || '').trim();
 const GMAIL_USER = (process.env.GMAIL_USER || '').trim();
 const GMAIL_APP_PASSWORD = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
@@ -93,7 +96,8 @@ if (!RESEND_API_KEY && GMAIL_USER && GMAIL_APP_PASSWORD) {
   });
 }
 
-const emailConfigured = Boolean(RESEND_API_KEY || mailTransporter);
+const brevoConfigured = Boolean(BREVO_API_KEY && BREVO_SENDER_EMAIL);
+const emailConfigured = Boolean(brevoConfigured || RESEND_API_KEY || mailTransporter);
 const livekitConfigured = Boolean(
   LIVEKIT_URL &&
   LIVEKIT_API_KEY &&
@@ -146,6 +150,29 @@ async function sendOtpEmail(toEmail, otp) {
   const text = `Your Dostify 6-digit sign-in code is: ${otp}\n\nThis code expires in 5 minutes. Do not share it with anyone.`;
   const html = buildOtpEmailHtml(otp);
 
+  if (brevoConfigured) {
+    const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': BREVO_API_KEY,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender: { name: BREVO_SENDER_NAME || 'Dostify', email: BREVO_SENDER_EMAIL },
+        to: [{ email: toEmail }],
+        subject,
+        textContent: text,
+        htmlContent: html,
+      }),
+    });
+    if (!resp.ok) {
+      const detail = await resp.text().catch(() => '');
+      throw new Error(`Brevo API error (${resp.status}): ${detail.slice(0, 200)}`);
+    }
+    return;
+  }
+
   if (RESEND_API_KEY) {
     const resp = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -179,7 +206,7 @@ async function sendOtpEmail(toEmail, otp) {
     return;
   }
 
-  throw new Error('Email service is not configured. Set RESEND_API_KEY or GMAIL_USER + GMAIL_APP_PASSWORD.');
+  throw new Error('Email service is not configured. Set BREVO_API_KEY + BREVO_SENDER_EMAIL (or RESEND_API_KEY / GMAIL_USER + GMAIL_APP_PASSWORD).');
 }
 
 /* ============================================================================
@@ -366,7 +393,7 @@ app.post('/api/auth/send-otp', otpSendLimiter, async (req, res) => {
   try {
     if (!emailConfigured) {
       return res.status(503).json({
-        error: 'Email OTP service is not configured on the server. Set RESEND_API_KEY or GMAIL_USER + GMAIL_APP_PASSWORD.',
+        error: 'Email OTP service is not configured on the server. Set BREVO_API_KEY and BREVO_SENDER_EMAIL.',
       });
     }
 
@@ -872,7 +899,7 @@ app.use((err, _req, res, _next) => {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Dostify backend running on port ${PORT} (${NODE_ENV})`);
-  console.log(`  Email OTP:  ${emailConfigured ? (RESEND_API_KEY ? 'Resend API' : 'Gmail SMTP') : 'NOT CONFIGURED'}`);
+  console.log(`  Email OTP:  ${brevoConfigured ? 'Brevo API' : RESEND_API_KEY ? 'Resend API' : mailTransporter ? 'Gmail SMTP' : 'NOT CONFIGURED'}`);
   console.log(`  LiveKit:    ${livekitConfigured ? 'Configured' : 'NOT CONFIGURED'}`);
   console.log(`  Cloudinary: ${cloudinaryConfigured ? 'Configured' : 'NOT CONFIGURED'}`);
 });

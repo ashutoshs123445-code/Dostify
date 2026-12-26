@@ -43,10 +43,11 @@ A full-stack upgrade of **Dostify** (`dostify-fun`) with a Node.js + Express bac
 
 ## 2. Gmail 6-Digit OTP Email Provider
 
-Choose **one** option in `backend/.env`:
+Choose **one** option in `backend/.env` (or Render dashboard):
 
-- **Option A — Resend (recommended for Render/Railway):** Create a free account at [resend.com](https://resend.com), copy your API key into `RESEND_API_KEY`, and set `EMAIL_FROM`.
-- **Option B — Gmail SMTP App Password:** Enable 2-Step Verification on your Google Account → create a 16-char **App Password** → set `GMAIL_USER` and `GMAIL_APP_PASSWORD`.
+- **Option A — Brevo (recommended for Render):** Create a free account at [brevo.com](https://www.brevo.com), verify a sender email, generate an API key, and set `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, and `BREVO_SENDER_NAME=Dostify`.
+- **Option B — Resend:** Copy your API key into `RESEND_API_KEY`, and set `EMAIL_FROM`.
+- **Option C — Gmail SMTP App Password:** Enable 2-Step Verification on your Google Account → create a 16-char **App Password** → set `GMAIL_USER` and `GMAIL_APP_PASSWORD`.
 
 ## 3. Cloudinary Setup (Free Full-Size Media Uploads)
 
