@@ -1,0 +1,6 @@
+{
+  "name": "Dostify",
+  "description": "Dostify — WhatsApp-style real-time messenger with Gmail 6-digit OTP sign-in, voice notes, HD media, audio/video calls, 24-hour status updates, and campus feed.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

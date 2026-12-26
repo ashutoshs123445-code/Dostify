@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Dostify — Apne Log, Apni Duniya.</title>
+<meta name="theme-color" content="#0b1020">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E💜%3C/text%3E%3C/svg%3E">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f6f4ff;--card:#fff;--card2:#efeaff;--tx:#1a1633;--mut:#6b6788;--bd:#e2dbfa;--p:#7c3aed;--i:#4f46e5;--danger:#e11d48}
+:root[data-theme=dark]{--bg:#0b1020;--card:#121933;--card2:#1b2347;--tx:#eef0ff;--mut:#9aa3c7;--bd:#262f55}
+*{box-sizing:border-box;margin:0}
+body{font:15px/1.5 'Plus Jakarta Sans',system-ui,sans-serif;background:var(--bg);color:var(--tx);-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+button,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--p);outline-offset:2px}
+.btn{border:0;border-radius:12px;padding:10px 16px;font-weight:600;cursor:pointer;background:var(--card2);display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.pri{background:linear-gradient(135deg,var(--p),var(--i));color:#fff}
+.sm{padding:6px 12px;font-size:13px;border-radius:10px}
+.ic{background:none;border:0;cursor:pointer;display:inline-flex;align-items:center;gap:6px;color:var(--mut);padding:6px;border-radius:8px}
+.ic:hover{background:var(--card2)}
+.ic.on{color:var(--danger)}.ic.on svg{fill:currentColor}
+input,textarea{width:100%;background:var(--bg);border:1px solid var(--bd);border-radius:12px;padding:10px 12px;outline:0;resize:vertical}
+input:focus,textarea:focus{border-color:var(--p);box-shadow:0 0 0 3px #7c3aed33}
+label{display:block;font-size:13px;font-weight:600;color:var(--mut);margin-top:12px}
+label input,label textarea{margin-top:4px;color:var(--tx);font-weight:400}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:18px;padding:16px;margin-bottom:12px}
+.row{display:flex;align-items:center;gap:10px}.sp{flex:1;min-width:0}
+.mut{color:var(--mut);font-size:13px}.ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.av{border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;flex:none}
+.shell{display:grid;grid-template-columns:240px 1fr;min-height:100vh}
+aside{position:sticky;top:0;height:100vh;padding:20px;border-right:1px solid var(--bd);display:flex;flex-direction:column;gap:6px}
+.logo{font-weight:800;font-size:26px;letter-spacing:-.03em;background:linear-gradient(135deg,var(--p),var(--i));-webkit-background-clip:text;background-clip:text;color:transparent;margin-bottom:14px}
+.nl{display:flex;gap:12px;align-items:center;padding:10px 12px;border-radius:12px;font-weight:600;color:var(--mut);border:0;background:none;cursor:pointer;width:100%}
+.nl.on,.nl:hover{background:var(--card2);color:var(--tx)}
+main{max-width:680px;width:100%;margin:0 auto;padding:20px 16px 90px}main.w{max-width:980px}
+.bn{display:none}
+.split{display:grid;grid-template-columns:300px 1fr;gap:12px;height:calc(100vh - 60px)}
+.pane{display:flex;flex-direction:column;padding:0;overflow:hidden;margin:0}
+.msgs{flex:1;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:12px}
+.m{max-width:78%;padding:8px 12px;border-radius:16px;background:var(--card2);align-self:flex-start;word-break:break-word;white-space:pre-wrap}
+.m.me{align-self:flex-end;background:linear-gradient(135deg,var(--p),var(--i));color:#fff}
+.t{font-size:10px;opacity:.7}.t button{background:none;border:0;color:inherit;cursor:pointer;font-size:10px;text-decoration:underline}
+.item{padding:10px;border-radius:12px}.item:hover{background:var(--card2)}
+.unread{width:10px;height:10px;border-radius:50%;background:var(--p);flex:none}
+.bk{display:none;font-size:22px}
+.chip{display:inline-block;background:var(--card2);border-radius:99px;padding:2px 10px;font-size:12px;margin:2px}
+.sk{height:14px;border-radius:8px;background:linear-gradient(90deg,var(--card2),var(--bd),var(--card2));background-size:200% 100%;animation:sh 1.2s infinite;margin:8px 0}
+@keyframes sh{to{background-position:-200% 0}}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:10px 16px;border-radius:12px;z-index:99;animation:up .25s;max-width:90vw}
+.toast.bad{background:var(--danger);color:#fff}
+@keyframes up{from{opacity:0;transform:translate(-50%,10px)}}
+.off{background:#f59e0b;color:#111;text-align:center;padding:6px;font-size:13px;position:sticky;top:0;z-index:9}
+.land{max-width:1000px;margin:0 auto;padding:20px 20px 60px}
+.hero{padding:72px 0 48px;text-align:center}
+.hero h1{font-size:clamp(38px,8vw,68px);line-height:1.05;letter-spacing:-.04em;font-weight:800}
+.hero p{max-width:520px;margin:18px auto 26px;color:var(--mut);font-size:17px}
+.feat{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+.auth{max-width:400px;margin:8vh auto;padding:0 16px}
+@media(max-width:760px){
+.shell{display:block}aside{display:none}
+.bn{display:flex;position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--bd);justify-content:space-around;padding:6px 0 calc(6px + env(safe-area-inset-bottom));z-index:5}
+.bn .nl{flex-direction:column;gap:2px;font-size:11px;padding:6px 14px;width:auto}
+.split{grid-template-columns:1fr;height:calc(100vh - 150px)}
+.split.has .lst{display:none}.split:not(.has) .pane{display:none}.bk{display:inline}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+.callbar{display:flex;gap:5px;margin-left:auto}.callbtn{border:0;border-radius:10px;padding:7px 9px;background:var(--card2);cursor:pointer;font-weight:700}.callbtn.video{background:#16a34a;color:#fff}.callbtn.audio{background:#2563eb;color:#fff}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="boot" style="max-width:420px;margin:12vh auto;padding:0 16px;font:15px/1.5 system-ui,sans-serif;color:#8b88a8;text-align:center"><b style="font-size:30px;color:#7c3aed">Dostify</b><p id="bootmsg">Loading…</p></div>
+<noscript>Dostify needs JavaScript.</noscript>
+<script>
+(function(){var m=document.getElementById('bootmsg'),got=0;
+function show(t){got=1;if(document.getElementById('boot'))m.textContent='Could not start: '+t}
+addEventListener('error',function(e){show(e.message||'a script failed to load')});
+addEventListener('unhandledrejection',function(e){show(String((e.reason&&e.reason.message)||e.reason))});
+setTimeout(function(){if(document.getElementById('boot')&&!got)m.textContent='Still loading. Dostify needs internet and must be opened from a real web address (GitHub Pages or a local server), not from inside a preview, an app or a saved file.'},5000)})();
+</script>
+<script type="module">
+import {html,render,useState,useEffect,useRef} from "https://unpkg.com/htm@3.1.1/preact/standalone.module.js";
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signInWithPopup,GoogleAuthProvider,sendPasswordResetEmail,signOut} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,collection,doc,getDoc,getDocs,setDoc,updateDoc,deleteDoc,addDoc,query,where,orderBy,limit,startAfter,onSnapshot,serverTimestamp,writeBatch,increment,Timestamp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+/* ====== Firebase Web App configuration ====== */
+const firebaseConfig = {
+  apiKey: "AIzaSyAaqoZ8MyqMgOsfxBuKdVbvAAFqyXLZGmU",
+  authDomain: "dostify-fun.firebaseapp.com",
+  projectId: "dostify-fun",
+  messagingSenderId: "1018690360513",
+  appId: "1:1018690360513:web:d4375ca108282ae1113040",
+  measurementId: "G-VH8N2RVPRB"
+};
+
+// LiveKit: the API key is only an identifier. Keep the API SECRET on a backend, never in HTML.
+const LIVEKIT_API_KEY = "APInkbyaWRTX4vr";
+const LIVEKIT_URL = "wss://laundiya-v1ljw05o.livekit.cloud";
+const LIVEKIT_TOKEN_ENDPOINT = "https://eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJBUElua2J5YVdSVFg0dnIiLCJzdWIiOiIxMDAwMDAwIiwiZXhwIjoxNzkxOTE1NDY0LCJuYmYiOjE3OTE5MTQ1NjQsImlhdCI6MTc5MTkxNDU2NCwiaWRlbnRpdHkiOiIxMDAwMDAwIiwidmlkZW8iOnsicm9vbUpvaW4iOnRydWUsInJvb20iOiJEb3N0aWZ5ICIsImNhblB1Ymxpc2giOnRydWUsImNhblN1YnNjcmliZSI6dHJ1ZSwiY2FuUHVibGlzaERhdGEiOnRydWV9fQ.IQtt6q2ksXSgz0VjosFVWL4xTw9YYf0pkc2snCASj2c/api/livekit-token";
+const OK = Boolean(firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith("YOUR"));
+let auth, db;
+if (OK) {
+  // Initialize Firebase exactly once; reuse this app for Auth and Firestore.
+  const app = initializeApp(firebaseConfig);
+  auth = getAuth(app);
+  db = initializeFirestore(app, {
+    localCache: persistentLocalCache({
+      tabManager: persistentMultipleTabManager()
+    })
+  });
+}
+/* ============================================ */
+
+/* ---------- helpers ---------- */
+const root=document.documentElement;
+try{root.dataset.theme=localStorage.theme||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}catch{root.dataset.theme='dark'}
+const flip=()=>{const n=root.dataset.theme==='dark'?'light':'dark';root.dataset.theme=n;try{localStorage.theme=n}catch{}};
+const nav=p=>{location.hash='#'+p};
+const toast=(m,bad)=>{const e=document.createElement('div');e.className='toast'+(bad?' bad':'');e.setAttribute('role','status');e.textContent=m;document.body.append(e);setTimeout(()=>e.remove(),3400)};
+const err=e=>({'auth/invalid-credential':'Wrong email or password.','auth/email-already-in-use':'That email is already registered. Try logging in.','auth/weak-password':'Password must be at least 6 characters.','auth/invalid-email':'Enter a valid email address.','auth/popup-closed-by-user':'Google sign-in was cancelled.','auth/too-many-requests':'Too many attempts. Wait a bit and try again.','auth/unauthorized-domain':'Add this website domain in Firebase → Authentication → Settings → Authorized domains.'}[e.code]||(e.code==='permission-denied'?'Not allowed by the security rules.':e.message||'Something went wrong.'));
+const ago=t=>{const m=t?.toMillis?.();if(!m)return'now';const s=(Date.now()-m)/1e3;return s<60?'now':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h':new Date(m).toLocaleDateString()};
+const pair=(a,b)=>a<b?a+'_'+b:b+'_'+a;
+// Media is stored inline as a data URL in Firestore (no Firebase Storage). Firestore documents are limited to 1 MiB, so files must be small.
+const blobToDataURL=blob=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(new Error('Could not read this file.'));r.readAsDataURL(blob)});
+const mediaToFirestoreDataURL=async file=>{
+ if(!file)throw new Error('Choose a photo or video first.');
+ if(file.type.startsWith('image/')){
+  let bmp;try{bmp=await createImageBitmap(file)}catch{throw new Error('This photo format is not supported. Try JPG or PNG.')}
+  const scale=Math.min(1,1280/Math.max(bmp.width,bmp.height));const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bmp.width*scale));canvas.height=Math.max(1,Math.round(bmp.height*scale));
+  const ctx=canvas.getContext('2d');ctx.drawImage(bmp,0,0,canvas.width,canvas.height);bmp.close?.();
+  for(const quality of [.82,.72,.62,.52,.42,.32]){const blob=await new Promise(r=>canvas.toBlob(r,'image/jpeg',quality));if(blob&&blob.size<=420*1024)return await blobToDataURL(blob)}
+  throw new Error('Could not compress this photo enough. Try a smaller image.');
+ }
+ if(/^video\/(mp4|webm|quicktime)$/.test(file.type)){
+  if(file.size>350*1024)throw new Error('Firestore-only video limit is 350 KB per clip. Please trim/compress it first; Firestore has a 1 MiB document limit.');
+  const data=await blobToDataURL(file);if(data.length>850000)throw new Error('This video is too large for Firestore. Please use a smaller clip.');return data;
+ }
+ throw new Error('Use a photo (JPG/PNG/WebP/GIF) or a small MP4/MOV/WEBM video.');
+};
+const UC={};const gu=i=>UC[i]||(UC[i]=getDoc(doc(db,'users',i)).then(s=>s.data()).catch(()=>{delete UC[i]}));
+const users=ids=>Promise.all(ids.map(gu));
+const useU=i=>{const[u,s]=useState();useEffect(()=>{if(i)gu(i).then(s)},[i]);return u};
+const P={home:'<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/>',users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',msg:'<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',user:'<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',heart:'<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.1 3 5.5l7 7Z"/>',send:'<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',out:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',moon:'<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',trash:'<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',edit:'<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>'};
+const Ic=(n,s=20)=>html`<svg width=${s} height=${s} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" dangerouslySetInnerHTML=${{__html:P[n]}}/>`;
+const Av=({n,s=40,photo})=>{const c=[...(n||'?')].reduce((a,x)=>a+x.charCodeAt(0),0)%360;return photo?html`<img class="av" src=${photo} alt=${(n||'User')+' profile photo'} style="width:${s}px;height:${s}px;object-fit:cover;border-radius:50%"/>`:html`<div class="av" style="width:${s}px;height:${s}px;font-size:${s*.4}px;background:linear-gradient(135deg,hsl(${c} 70% 55%),hsl(${(c+50)%360} 70% 42%))">${(n||'?')[0].toUpperCase()}</div>`};
+const Sk=()=>html`<div><div class="sk" style="width:60%"></div><div class="sk"></div><div class="sk" style="width:80%"></div></div>`;
+const Fld=(l,v,on,o={})=>html`<label>${l}${o.ta?html`<textarea rows="3" maxlength="200" value=${v} onInput=${on}></textarea>`:html`<input type=${o.type||'text'} required=${!!o.req} maxlength="100" autocomplete=${o.ac||'off'} value=${v} onInput=${on}/>`}</label>`;
+const URow=({u,children})=>html`<div class="row" style="padding:8px 0"><${Av} n=${u.name} photo=${u.photo}/><a href="#/profile/${u.username}" class="sp"><b>${u.name}</b><div class="mut ell">@${u.username}${u.college?' · '+u.college:''}</div></a>${children}</div>`;
+const openChat=async(me,o)=>{const id=pair(me,o),r=doc(db,'chats',id);try{if(!(await getDoc(r)).exists())await setDoc(r,{members:[me,o],type:'direct',createdAt:serverTimestamp(),lastAt:serverTimestamp(),lastMessage:'',lastSender:'',lastRead:{},typing:{}});nav('/messages/'+id)}catch(e){toast(err(e),1)}};
+
+/* ---------- public pages ---------- */
+const Landing=()=>html`<div class="land"><header class="row"><b class="logo" style="margin:0">Dostify</b><span class="sp"></span><a class="btn sm" href="#/login">Log in</a><a class="btn sm pri" href="#/signup">Sign up</a></header>
+<section class="hero"><h1>Apne Log, Apni Duniya.</h1><p>The social network for college students. Post to your campus feed, add friends, and chat in real time.</p><div class="row" style="justify-content:center"><a class="btn pri" href="#/signup">Create your account</a><a class="btn" href="#/login">I already have one</a></div></section>
+<section class="feat">${[['Campus feed','Share what is on your mind and see what your batch is talking about.'],['Real-time chat','Message friends instantly, with typing and seen indicators.'],['Friends first','Send requests, build your circle, and chat only with people you added.'],['Rules-enforced privacy','Firestore Security Rules decide who can read and write. Messages are not end-to-end encrypted.']].map(([t,d])=>html`<div class="card"><b>${t}</b><p class="mut">${d}</p></div>`)}</section></div>`;
+
+const T={login:['Welcome back','Log in'],signup:['Create your account','Sign up'],forgot:['Reset your password','Send reset link']};
+function Auth({mode}){
+ const [e,setE]=useState(''),[p,setP]=useState(''),[b,setB]=useState(false);
+ const go=async ev=>{ev.preventDefault();setB(true);try{
+  if(mode==='login')await signInWithEmailAndPassword(auth,e,p);
+  else if(mode==='signup')await createUserWithEmailAndPassword(auth,e,p);
+  else{await sendPasswordResetEmail(auth,e);toast('Reset link sent. Check your inbox.')}
+ }catch(x){toast(err(x),1)}setB(false)};
+ const g=async()=>{try{await signInWithPopup(auth,new GoogleAuthProvider())}catch(x){toast(err(x),1)}};
+ return html`<div class="auth"><a href="#/" class="logo">Dostify</a><form class="card" onSubmit=${go}><h2>${T[mode][0]}</h2>
+ ${Fld('Email',e,x=>setE(x.target.value),{type:'email',req:1,ac:'email'})}
+ ${mode!=='forgot'&&Fld('Password',p,x=>setP(x.target.value),{type:'password',req:1,ac:mode==='login'?'current-password':'new-password'})}
+ <button class="btn pri" style="width:100%;margin-top:16px" disabled=${b}>${b?'Please wait…':T[mode][1]}</button>
+ ${mode!=='forgot'&&html`<button type="button" class="btn" style="width:100%;margin-top:8px" onClick=${g}>Continue with Google</button>`}
+ <p class="mut" style="margin-top:14px">${mode==='login'?html`New here? <a href="#/signup"><b>Sign up</b></a> · <a href="#/forgot"><b>Forgot password?</b></a>`:html`Back to <a href="#/login"><b>Log in</b></a>`}</p></form></div>`;
+}
+
+function Onboard({u,done}){
+ const [f,setF]=useState({username:'',name:u.displayName||'',college:'',course:'',interests:''}),[b,setB]=useState(false);
+ const s=k=>e=>setF({...f,[k]:e.target.value});
+ const go=async e=>{e.preventDefault();const un=f.username.trim().toLowerCase();
+  if(!/^[a-z0-9_]{3,20}$/.test(un))return toast('Username must be 3–20 characters: a–z, 0–9 or underscore.',1);
+  setB(true);
+  try{const ub=doc(db,'usernames',un);if((await getDoc(ub)).exists())throw{message:'That username is already taken.'};
+   const d={uid:u.uid,username:un,name:(f.name.trim()||un).slice(0,50),bio:'',college:f.college.trim().slice(0,80),course:f.course.trim().slice(0,80),interests:f.interests.split(',').map(x=>x.trim()).filter(Boolean).slice(0,10)};
+   const w=writeBatch(db);w.set(ub,{uid:u.uid});w.set(doc(db,'users',u.uid),{...d,createdAt:serverTimestamp()});await w.commit();
+   UC[u.uid]=Promise.resolve(d);done({...d,createdAt:null});
+  }catch(x){toast(err(x),1)}setB(false)};
+ return html`<div class="auth"><span class="logo">Dostify</span><form class="card" onSubmit=${go}><h2>Set up your profile</h2><p class="mut">Your username is permanent and unique.</p>
+ ${Fld('Username',f.username,s('username'),{req:1})}${Fld('Display name',f.name,s('name'),{req:1})}${Fld('College',f.college,s('college'))}${Fld('Course',f.course,s('course'))}${Fld('Interests (comma separated)',f.interests,s('interests'))}
+ <button class="btn pri" style="width:100%;margin-top:16px" disabled=${b}>${b?'Saving…':'Join Dostify'}</button>
+ <button type="button" class="btn sm" style="margin-top:8px" onClick=${()=>signOut(auth)}>Log out</button></form></div>`;
+}
+
+/* ---------- feed ---------- */
+function Post({p,pf,upd,del}){
+ const [open,setOpen]=useState(false),[cs,setCs]=useState(null),[c,setC]=useState('');
+ const mine=p.uid===pf.uid;
+ const like=async()=>{const b=writeBatch(db),lr=doc(db,'posts',p.id,'likes',pf.uid),pr=doc(db,'posts',p.id),d=p.liked?-1:1;
+  if(p.liked)b.delete(lr);else b.set(lr,{at:serverTimestamp()});
+  b.update(pr,{likeCount:increment(d)});
+  try{await b.commit();upd({liked:!p.liked,likeCount:p.likeCount+d})}catch(e){toast(err(e),1)}};
+ const toggle=async()=>{setOpen(!open);if(!cs){try{const s=await getDocs(query(collection(db,'posts',p.id,'comments'),orderBy('createdAt'),limit(30)));setCs(s.docs.map(d=>({id:d.id,...d.data()})))}catch(e){toast(err(e),1);setCs([])}}};
+ const addC=async e=>{e.preventDefault();const x=c.trim();if(!x)return;try{const r=await addDoc(collection(db,'posts',p.id,'comments'),{uid:pf.uid,username:pf.username,text:x,createdAt:serverTimestamp()});setCs([...cs,{id:r.id,uid:pf.uid,username:pf.username,text:x}]);setC('')}catch(e){toast(err(e),1)}};
+ const delC=async id=>{if(!confirm('Delete this comment?'))return;try{await deleteDoc(doc(db,'posts',p.id,'comments',id));setCs(cs.filter(x=>x.id!==id))}catch(e){toast(err(e),1)}};
+ const ed=async()=>{const x=prompt('Edit your post',p.text);if(x===null||!x.trim())return;try{await updateDoc(doc(db,'posts',p.id),{text:x.trim().slice(0,1000),edited:true});upd({text:x.trim().slice(0,1000),edited:true})}catch(e){toast(err(e),1)}};
+ const rm=async()=>{if(!confirm('Delete this post?'))return;try{await deleteDoc(doc(db,'posts',p.id));del()}catch(e){toast(err(e),1)}};
+ return html`<article class="card"><div class="row"><${Av} n=${p.name} photo=${p.photo}/><a class="sp" href="#/profile/${p.username}"><b>${p.name}</b><div class="mut">@${p.username} · ${ago(p.createdAt)}${p.edited?' · edited':''}</div></a>
+ ${mine&&html`<button class="ic" aria-label="Edit post" onClick=${ed}>${Ic('edit',16)}</button><button class="ic" aria-label="Delete post" onClick=${rm}>${Ic('trash',16)}</button>`}</div>
+ ${p.text&&html`<p style="margin:12px 0;white-space:pre-wrap;word-break:break-word">${p.text}</p>`}
+ ${p.mediaUrl&&(p.mediaType==='video'?html`<video src=${p.mediaUrl} controls playsInline style="width:100%;max-height:520px;object-fit:contain;border-radius:14px;background:#000"></video>`:html`<img src=${p.mediaUrl} alt="Post media" loading="lazy" style="width:100%;max-height:520px;object-fit:contain;border-radius:14px"/>`)}
+ <div class="row"><button class="ic ${p.liked?'on':''}" aria-label="Like" onClick=${like}>${Ic('heart',18)} ${p.likeCount}</button><button class="ic" onClick=${toggle}>${Ic('msg',18)} Comments</button></div>
+ ${open&&html`<div style="margin-top:8px">${cs===null?html`<${Sk}/>`:cs.map(x=>html`<div class="row" key=${x.id} style="padding:4px 0"><div class="sp" style="word-break:break-word"><b>@${x.username}</b> ${x.text}</div>${(x.uid===pf.uid||mine)&&html`<button class="ic" aria-label="Delete comment" onClick=${()=>delC(x.id)}>${Ic('trash',14)}</button>`}</div>`)}
+ <form class="row" onSubmit=${addC} style="margin-top:6px"><input maxlength="500" placeholder="Write a comment…" value=${c} onInput=${e=>setC(e.target.value)}/><button class="btn sm pri">Post</button></form></div>`}</article>`;
+}
+function Stories({pf}){
+ const [items,setItems]=useState([]),[view,setView]=useState(null),[busy,setBusy]=useState(false);
+ const pick=async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;setBusy(true);try{const type=file.type.startsWith('video/')?'video':'image';const id=crypto.randomUUID();const url=await mediaToFirestoreDataURL(file);const data={uid:pf.uid,username:pf.username,name:pf.name,mediaUrl:url,mediaType:type,caption:'',createdAt:serverTimestamp(),expiresAt:Timestamp.fromDate(new Date(Date.now()+24*60*60*1000))};await addDoc(collection(db,'stories'),data);toast('Story added — visible for 24 hours');}catch(x){toast(err(x),1)}setBusy(false)};
+ useEffect(()=>{let active=true;(async()=>{try{const q=query(collection(db,'stories'),where('expiresAt','>',new Date()),orderBy('expiresAt'),limit(60));const snap=await getDocs(q);if(active){const all=snap.docs.map(d=>({id:d.id,...d.data()}));const grouped=new Map();for(const st of all){const prev=grouped.get(st.uid);if(!prev)grouped.set(st.uid,{uid:st.uid,name:st.name,username:st.username,stories:[st]});else prev.stories.push(st)}setItems([...grouped.values()].sort((a,b)=>a.uid===pf.uid?-1:b.uid===pf.uid?1:0));}}catch(e){toast(err(e),1)}})();return()=>{active=false}},[pf.uid]);
+ return html`<section class="card" style="padding:12px"><div class="row" style="overflow-x:auto;align-items:flex-start;gap:14px"><label style="margin:0;text-align:center;min-width:64px;cursor:pointer"><span style="width:58px;height:58px;border-radius:50%;display:grid;place-items:center;border:2px dashed var(--p);font-size:25px;margin:auto;background:var(--card2)">＋</span><span class="mut">${busy?'Uploading…':'Your story'}</span><input type="file" accept="image/*,video/mp4,video/webm,video/quicktime" style="display:none" onChange=${pick} disabled=${busy}/></label>${items.map(g=>html`<button key=${g.uid} onClick=${()=>setView({...g,index:0})} style="border:0;background:none;cursor:pointer;min-width:64px;color:var(--tx);text-align:center"><span style="width:62px;height:62px;border-radius:50%;padding:3px;border:2px solid var(--p);display:grid;place-items:center;margin:auto"><${Av} n=${g.name} s=${52}/></span><span class="mut" style="display:block;max-width:72px;overflow:hidden;text-overflow:ellipsis">${g.uid===pf.uid?'Your story':g.username}</span></button>`)}</div>
+ ${view&&html`<div style="position:fixed;inset:0;background:#050510f5;z-index:100;display:grid;place-items:center;padding:16px" onClick=${()=>setView(null)}><div style="width:min(480px,100%);height:min(82vh,780px);position:relative;background:#111;border-radius:18px;overflow:hidden;display:flex;flex-direction:column" onClick=${e=>e.stopPropagation()}><div class="row" style="padding:12px;color:white;position:absolute;top:0;left:0;right:0;z-index:2;background:linear-gradient(#0009,transparent)"><b class="sp">@${view.username} · ${view.index+1}/${view.stories.length}</b><button class="btn sm" onClick=${()=>setView(null)}>✕</button></div>${view.stories[view.index].mediaType==='video'?html`<video src=${view.stories[view.index].mediaUrl} controls autoPlay playsInline style="width:100%;height:100%;object-fit:contain"></video>`:html`<img src=${view.stories[view.index].mediaUrl} style="width:100%;height:100%;object-fit:contain"/>`}<div style="position:absolute;bottom:12px;left:12px;right:12px;display:flex;justify-content:space-between"><button class="btn" disabled=${view.index===0} onClick=${()=>setView({...view,index:view.index-1})}>‹ Previous</button><button class="btn pri" disabled=${view.index===view.stories.length-1} onClick=${()=>setView({...view,index:view.index+1})}>Next ›</button></div></div></div>`}</section>`;
+}
+function Home({pf}){
+ const [ps,setPs]=useState(null),[cur,setCur]=useState(null),[more,setMore]=useState(false),[t,setT]=useState(''),[file,setFile]=useState(null),[bz,setBz]=useState(false);
+ const load=async reset=>{const s=await getDocs(query(collection(db,'posts'),orderBy('createdAt','desc'),...(reset||!cur?[]:[startAfter(cur)]),limit(10)));
+  const items=await Promise.all(s.docs.map(async d=>({id:d.id,...d.data(),liked:(await getDoc(doc(db,'posts',d.id,'likes',pf.uid))).exists()})));
+  setPs(p=>reset?items:[...(p||[]),...items]);setCur(s.docs[s.docs.length-1]||cur);setMore(s.docs.length===10)};
+ useEffect(()=>{load(true).catch(e=>{toast(err(e),1);setPs([])})},[]);
+ const post=async()=>{const x=t.trim();if(!x&&!file)return;setBz(true);try{let mediaUrl='',mediaType='';if(file){mediaType=file.type.startsWith('video/')?'video':'image';mediaUrl=await mediaToFirestoreDataURL(file)}const d={uid:pf.uid,username:pf.username,name:pf.name,text:x,likeCount:0,...(mediaUrl?{mediaUrl,mediaType}:{})};const r=await addDoc(collection(db,'posts'),{...d,createdAt:serverTimestamp()});setPs(p=>[{id:r.id,...d,createdAt:null,liked:false},...(p||[])]);setT('');setFile(null);toast('Post shared');}catch(e){toast(err(e),1)}setBz(false)};
+ return html`<div><${Stories} pf=${pf}/><form class="card" onSubmit=${e=>{e.preventDefault();post()}}><div class="row" style="margin-bottom:10px"><${Av} n=${pf.name} photo=${pf.photo}/><b class="sp">Create a post</b></div><textarea rows="3" maxlength="1000" aria-label="New post" placeholder="What's happening? Share a photo or video…" value=${t} onInput=${e=>setT(e.target.value)}></textarea>${file&&html`<div class="row" style="margin-top:8px"><span class="mut sp">${file.name} · ${(file.size/1024/1024).toFixed(1)} MB</span><button type="button" class="ic" onClick=${()=>setFile(null)}>Remove</button></div>`}<div class="row" style="margin-top:8px"><label class="btn" style="margin:0;cursor:pointer">＋ Photo / video<input type="file" accept="image/*,video/mp4,video/webm,video/quicktime" style="display:none" onChange=${e=>setFile(e.target.files?.[0]||null)}/></label><span class="mut sp">${t.length}/1000 · photo compressed · video ≤350 KB</span><button class="btn pri" disabled=${bz||(!t.trim()&&!file)}>${bz?'Uploading…':'Share'}</button></div></form>
+ ${ps===null?[1,2,3].map(()=>html`<div class="card"><${Sk}/></div>`):ps.length?ps.map(p=>html`<${Post} key=${p.id} p=${p} pf=${pf} upd=${d=>setPs(a=>a.map(x=>x.id===p.id?{...x,...d}:x))} del=${()=>setPs(a=>a.filter(x=>x.id!==p.id))}/>`):html`<div class="card mut" style="text-align:center">No posts yet. Write the first one above.</div>`}
+ ${more&&html`<button class="btn" style="width:100%" onClick=${()=>load(false).catch(e=>toast(err(e),1))}>Load more</button>`}</div>`;
+}
+
+/* ---------- friends ---------- */
+function Friends({pf}){
+ const [q,setQ]=useState(''),[rs,setRs]=useState(null),[inc,setInc]=useState(null),[out,setOut]=useState([]),[fr,setFr]=useState(null);
+ const load=async()=>{try{const R=collection(db,'requests');
+  const [a,b,c]=await Promise.all([getDocs(query(R,where('to','==',pf.uid))),getDocs(query(R,where('from','==',pf.uid))),getDocs(query(collection(db,'friendships'),where('members','array-contains',pf.uid)))]);
+  setOut(b.docs.map(d=>d.data().to));
+  const [i,f]=await Promise.all([users(a.docs.map(d=>d.data().from)),users(c.docs.map(d=>d.data().members.find(m=>m!==pf.uid)))]);
+  setInc(i.filter(Boolean));setFr(f.filter(Boolean))}catch(e){toast(err(e),1);setInc([]);setFr([])}};
+ useEffect(()=>{load()},[]);
+ const find=async e=>{e.preventDefault();const s=q.trim().toLowerCase();if(!s)return;try{const r=await getDocs(query(collection(db,'users'),where('username','>=',s),where('username','<=',s+'\uf8ff'),limit(8)));setRs(r.docs.map(d=>d.data()).filter(x=>x.uid!==pf.uid))}catch(e){toast(err(e),1)}};
+ const act=fn=>async()=>{try{await fn();await load()}catch(e){toast(err(e),1)}};
+ const add=u=>act(async()=>{await setDoc(doc(db,'requests',pf.uid+'_'+u.uid),{from:pf.uid,to:u.uid,createdAt:serverTimestamp()});toast('Friend request sent')});
+ const acc=u=>act(async()=>{const w=writeBatch(db);w.set(doc(db,'friendships',pair(pf.uid,u.uid)),{members:[pf.uid,u.uid],createdAt:serverTimestamp()});w.delete(doc(db,'requests',u.uid+'_'+pf.uid));await w.commit();toast('You are now friends')});
+ const rej=u=>act(()=>deleteDoc(doc(db,'requests',u.uid+'_'+pf.uid)));
+ const rm=u=>act(async()=>{if(confirm('Remove @'+u.username+' from your friends?'))await deleteDoc(doc(db,'friendships',pair(pf.uid,u.uid)))});
+ const msg=u=>html`<button class="btn sm pri" onClick=${()=>openChat(pf.uid,u.uid)}>Message</button>`;
+ const status=u=>(fr||[]).some(f=>f.uid===u.uid)?msg(u):(inc||[]).some(f=>f.uid===u.uid)?html`<button class="btn sm pri" onClick=${acc(u)}>Accept</button>`:out.includes(u.uid)?html`<button class="btn sm" disabled>Requested</button>`:html`<button class="btn sm pri" onClick=${add(u)}>Add friend</button>`;
+ return html`<div><form class="card row" onSubmit=${find}><input aria-label="Search by username" placeholder="Find students by username" value=${q} onInput=${e=>setQ(e.target.value)}/><button class="btn pri" aria-label="Search">${Ic('search',18)}</button></form>
+ ${rs&&html`<div class="card"><b>Search results</b>${rs.length?rs.map(u=>html`<${URow} key=${u.uid} u=${u}>${status(u)}<//>`):html`<p class="mut">No one found with that username.</p>`}</div>`}
+ <div class="card"><b>Requests</b>${inc===null?html`<${Sk}/>`:inc.length?inc.map(u=>html`<${URow} key=${u.uid} u=${u}><button class="btn sm pri" onClick=${acc(u)}>Accept</button><button class="btn sm" onClick=${rej(u)}>Decline</button><//>`):html`<p class="mut">No pending requests.</p>`}</div>
+ <div class="card"><b>Your friends</b>${fr===null?html`<${Sk}/>`:fr.length?fr.map(u=>html`<${URow} key=${u.uid} u=${u}>${msg(u)}<button class="ic" aria-label="Remove friend" onClick=${rm(u)}>${Ic('trash',16)}</button><//>`):html`<p class="mut">No friends yet. Search for a classmate above.</p>`}</div></div>`;
+}
+
+/* ---------- messages ---------- */
+function Item({c,pf}){
+ const o=c.members.find(m=>m!==pf.uid),u=useU(o),lr=c.lastRead?.[pf.uid]?.toMillis?.()||0,un=c.lastSender&&c.lastSender!==pf.uid&&(c.lastAt?.toMillis()||0)>lr;
+ return html`<a href="#/messages/${c.id}" class="row item"><${Av} n=${u?.name} s=${42} photo=${u?.photo}/><div class="sp"><b>${u?.name||'…'}</b><div class="mut ell" style=${un?'color:var(--tx);font-weight:700':''}>${c.lastMessage||'Say hi 👋'}</div></div>${un&&html`<i class="unread" title="Unread"></i>`}</a>`;
+}
+function Messages({pf,id}){
+ const [cs,setCs]=useState(null);
+ useEffect(()=>onSnapshot(query(collection(db,'chats'),where('members','array-contains',pf.uid)),s=>{const l=s.docs.map(d=>({id:d.id,...d.data({serverTimestamps:'estimate'})}));l.sort((a,b)=>(b.lastAt?.toMillis()||0)-(a.lastAt?.toMillis()||0));setCs(l)},e=>{toast(err(e),1);setCs([])}),[]);
+ return html`<div class="split ${id?'has':''}"><div class="card lst" style="overflow:auto;margin:0"><b>Messages</b>${cs===null?html`<${Sk}/>`:cs.length?cs.map(c=>html`<${Item} key=${c.id} c=${c} pf=${pf}/>`):html`<p class="mut">No conversations yet. Open Friends and tap Message.</p>`}</div>
+ ${id?html`<${Chat} key=${id} pf=${pf} id=${id}/>`:html`<div class="card pane mut" style="place-items:center;display:grid">Select a conversation</div>`}</div>`;
+}
+function Chat({pf,id}){
+ const [ch,setCh]=useState(null),[live,setLive]=useState([]),[old,setOld]=useState([]),[t,setT]=useState(''),[end,setEnd]=useState(false),[,tick]=useState(0);
+ const other=id.split('_').find(x=>x!==pf.uid),u=useU(other),bot=useRef(),lastT=useRef(0),cref=doc(db,'chats',id);
+ useEffect(()=>{
+  if(!id.split('_').includes(pf.uid)){setCh(false);return}
+  const a=onSnapshot(cref,s=>setCh(s.exists()?s.data({serverTimestamps:'estimate'}):false),e=>{setCh(false);toast(err(e),1)});
+  const b=onSnapshot(query(collection(db,'chats',id,'messages'),orderBy('createdAt','desc'),limit(30)),s=>{setLive(s.docs.map(d=>({id:d.id,...d.data({serverTimestamps:'estimate'}),_d:d})));setEnd(e=>e||s.docs.length<30)},e=>toast(err(e),1));
+  const c=setInterval(()=>tick(x=>x+1),2000);
+  return()=>{a();b();clearInterval(c)}},[id]);
+ const map=new Map();[...old,...live].forEach(m=>map.set(m.id,m));
+ const ms=[...map.values()].sort((a,b)=>(a.createdAt?.toMillis()||0)-(b.createdAt?.toMillis()||0));
+ useEffect(()=>{const l=live[0];if(ch&&l&&l.senderId!==pf.uid&&(ch.lastRead?.[pf.uid]?.toMillis?.()||0)<(l.createdAt?.toMillis()||0))updateDoc(cref,{['lastRead.'+pf.uid]:serverTimestamp()}).catch(()=>{})},[live,ch&&ch.lastRead]);
+ useEffect(()=>{bot.current&&bot.current.scrollIntoView()},[live.length,!!ch]);
+ const typ=()=>{const n=Date.now();if(n-lastT.current>2500){lastT.current=n;updateDoc(cref,{['typing.'+pf.uid]:n}).catch(()=>{})}};
+ const send=async e=>{e.preventDefault();const x=t.trim();if(!x)return;setT('');const b=writeBatch(db);
+  b.set(doc(collection(db,'chats',id,'messages')),{senderId:pf.uid,text:x.slice(0,1000),createdAt:serverTimestamp()});
+  b.update(cref,{lastMessage:x.slice(0,80),lastAt:serverTimestamp(),lastSender:pf.uid,['typing.'+pf.uid]:0});
+  try{await b.commit()}catch(e){toast(err(e),1);setT(x)}};
+ const del=async mid=>{if(confirm('Delete this message?'))try{await deleteDoc(doc(db,'chats',id,'messages',mid));setOld(o=>o.filter(m=>m.id!==mid))}catch(e){toast(err(e),1)}};
+ const more=async()=>{try{const s=await getDocs(query(collection(db,'chats',id,'messages'),orderBy('createdAt','desc'),startAfter(ms[0]._d),limit(30)));setOld(o=>[...o,...s.docs.map(d=>({id:d.id,...d.data(),_d:d}))]);if(s.docs.length<30)setEnd(true)}catch(e){toast(err(e),1)}};
+ if(ch===null)return html`<div class="card pane"><div style="padding:16px"><${Sk}/></div></div>`;
+ if(ch===false)return html`<div class="card pane mut" style="padding:20px">Conversation not found, or you don't have access. <a href="#/messages"><b>Back to messages</b></a></div>`;
+ const typing=ch.typing?.[other]>Date.now()-4000,lm=[...ms].reverse().find(m=>m.senderId===pf.uid),seen=lm&&ms[ms.length-1]===lm&&(ch.lastRead?.[other]?.toMillis?.()||0)>=(lm.createdAt?.toMillis()||0);
+ return html`<div class="card pane"><div class="row" style="padding:12px;border-bottom:1px solid var(--bd)"><a class="bk" href="#/messages" aria-label="Back">‹</a><${Av} n=${u?.name} s=${36} photo=${u?.photo}/><div><b>${u?.name||'…'}</b><div class="mut">${typing?'typing…':u?'@'+u.username:''}</div></div><span class="sp"></span><div class="callbar"><button class="callbtn audio" onClick=${()=>beginCall('audio',pf,other,id)}>☎</button><button class="callbtn video" onClick=${()=>beginCall('video',pf,other,id)}>▣</button></div></div>
+ <div class="msgs">${!end&&html`<button class="btn sm" style="align-self:center" onClick=${more}>Load older messages</button>`}
+ ${!ms.length&&html`<p class="mut" style="text-align:center">No messages yet. Say hi 👋</p>`}
+ ${ms.map(m=>html`<div key=${m.id} class="m ${m.senderId===pf.uid?'me':''}">${m.text}<div class="t">${ago(m.createdAt)}${m.senderId===pf.uid&&html` · <button onClick=${()=>del(m.id)}>delete</button>`}</div></div>`)}
+ ${seen&&html`<div class="mut" style="text-align:right">Seen</div>`}<div ref=${bot}></div></div>
+ <div class="row" style="padding:4px 10px 0">${['😀','😂','❤️','🔥','👍','🎉'].map(x=>html`<button type="button" class="ic" onClick=${()=>setT(t+x)}>${x}</button>`)}</div>
+ <form class="row" style="padding:6px 10px 10px" onSubmit=${send}><input aria-label="Message" maxlength="1000" placeholder="Message…" value=${t} onInput=${e=>{setT(e.target.value);typ()}}/><button class="btn pri" aria-label="Send">${Ic('send',18)}</button></form></div>`;
+}
+
+/* ---------- LiveKit outgoing call integration ---------- */
+async function beginCall(kind,pf,other,chatId){
+ if(LIVEKIT_URL.includes('YOUR_PROJECT')||LIVEKIT_TOKEN_ENDPOINT.includes('YOUR_BACKEND_DOMAIN')){toast('Configure LiveKit URL and deploy the secure token endpoint first. See setup notes at the bottom.',1);return;}
+ const roomName='dostify-'+chatId+'-'+Date.now(); let callRef;
+ try{
+  callRef=await addDoc(collection(db,'calls'),{callerUid:pf.uid,calleeUid:other,chatId,kind,status:'ringing',roomName,createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+  const idToken=await auth.currentUser.getIdToken();
+  const response=await fetch(LIVEKIT_TOKEN_ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+idToken},body:JSON.stringify({roomName,participantName:pf.name,kind,callId:callRef.id})});
+  if(!response.ok)throw new Error('Token endpoint returned HTTP '+response.status);
+  const data=await response.json(); if(!data.token||!data.url)throw new Error('Token endpoint must return {token,url}.');
+  const {Room,RoomEvent}=await import('https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.esm.mjs');
+  const room=new Room(); await room.connect(data.url,data.token); await room.localParticipant.setMicrophoneEnabled(true); if(kind==='video')await room.localParticipant.setCameraEnabled(true);
+  const box=document.createElement('div');box.style.cssText='position:fixed;inset:10px;z-index:9999;padding:16px;background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:16px;overflow:auto;box-shadow:0 10px 40px #0005';
+  box.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><b>Dostify '+(kind==='video'?'Video':'Audio')+' Call</b><button class="callbtn" id="end-dostify-call">End call</button></div><div id="dostify-call-media" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-top:12px"></div><p style="margin-top:8px">Allow camera/microphone access when asked.</p>';
+  document.body.append(box); const media=box.querySelector('#dostify-call-media');
+  const attach=track=>{const el=track.attach();el.style.cssText='width:100%;max-height:65vh;background:#111;border-radius:12px';media.append(el)};
+  room.on(RoomEvent.TrackSubscribed,track=>attach(track));
+  if(kind==='video')room.localParticipant.videoTrackPublications.forEach(pub=>{if(pub.track)attach(pub.track)});
+  box.querySelector('#end-dostify-call').onclick=async()=>{await room.disconnect();box.remove();await updateDoc(callRef,{status:'ended',updatedAt:serverTimestamp()}).catch(()=>{});};
+  room.on(RoomEvent.Disconnected,()=>{box.remove();updateDoc(callRef,{status:'ended',updatedAt:serverTimestamp()}).catch(()=>{});});
+ }catch(e){toast('Call failed: '+(e.message||e),1);if(callRef)updateDoc(callRef,{status:'ended',updatedAt:serverTimestamp()}).catch(()=>{});}
+}
+
+/* ---------- profile ---------- */
+function Profile({pf,setPf,un}){
+ const [u,setU]=useState(undefined),[ed,setEd]=useState(false),[f,setF]=useState({}),[b,setB]=useState(false),[photo,setPhoto]=useState('');
+ const mine=un===pf.username;
+ useEffect(()=>{if(mine){setU(pf);return}setU(undefined);(async()=>{try{const s=await getDoc(doc(db,'usernames',un.toLowerCase()));setU(s.exists()?await gu(s.data().uid):null)}catch(e){toast(err(e),1);setU(null)}})()},[un,pf]);
+ const s=k=>e=>setF({...f,[k]:e.target.value});
+ const pickPhoto=async e=>{const file=e.target.files?.[0];if(!file)return;if(!file.type.startsWith('image/'))return toast('Please choose an image file.',1);if(file.size>10*1024*1024)return toast('Choose a photo smaller than 10 MB.',1);
+  try{const data=await new Promise((resolve,reject)=>{const img=new Image(),url=URL.createObjectURL(file);img.onload=()=>{const max=320,scale=Math.min(1,max/Math.max(img.width,img.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);URL.revokeObjectURL(url);resolve(canvas.toDataURL('image/jpeg',0.72))};img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('Could not read this image.'))};img.src=url});setPhoto(data)}catch(x){toast(x.message||'Could not process photo.',1)}
+ };
+ const save=async e=>{e.preventDefault();setB(true);try{const d={name:f.name.trim().slice(0,50)||pf.username,bio:f.bio.trim().slice(0,200),college:f.college.trim().slice(0,80),course:f.course.trim().slice(0,80),interests:f.interests.split(',').map(x=>x.trim()).filter(Boolean).slice(0,10)};if(photo)d.photo=photo;else if(f.removePhoto)d.photo='';
+  await updateDoc(doc(db,'users',pf.uid),d);const n={...pf,...d};UC[pf.uid]=Promise.resolve(n);setPf(n);setEd(false);setPhoto('');toast('Profile updated')}catch(x){toast(err(x),1)}setB(false)};
+ if(u===undefined)return html`<div class="card"><${Sk}/></div>`;
+ if(!u)return html`<div class="card mut">No student found with the username @${un}.</div>`;
+ if(ed)return html`<form class="card" onSubmit=${save}><h2>Edit profile</h2>
+ <div style="display:flex;align-items:center;gap:14px;margin:16px 0"><${Av} n=${f.name||u.name} s=${76} photo=${photo||u.photo}/><div><label style="margin-top:0">Profile photo<input type="file" accept="image/*" onChange=${pickPhoto} style="margin-top:6px;padding:8px;font-size:13px"/></label><p class="mut">Choose a photo. It will be resized before saving.</p>${(photo||u.photo)&&html`<button type="button" class="btn sm" style="margin-top:6px" onClick=${()=>{setPhoto('');setF({...f,removePhoto:true})}}>Remove photo</button>`}</div></div>
+ ${Fld('Display name',f.name,s('name'),{req:1})}${Fld('Bio',f.bio,s('bio'),{ta:1})}${Fld('College',f.college,s('college'))}${Fld('Course',f.course,s('course'))}${Fld('Interests (comma separated)',f.interests,s('interests'))}
+ <div class="row" style="margin-top:16px"><button class="btn pri" disabled=${b}>${b?'Saving…':'Save changes'}</button><button type="button" class="btn" onClick=${()=>{setEd(false);setPhoto('')}}>Cancel</button></div></form>`;
+ return html`<div class="card"><div class="row"><${Av} n=${u.name} s=${72} photo=${u.photo}/><div class="sp"><h2>${u.name}</h2><div class="mut">@${u.username}</div></div>
+ ${mine?html`<button class="btn sm" onClick=${()=>{setF({name:u.name,bio:u.bio||'',college:u.college||'',course:u.course||'',interests:(u.interests||[]).join(', '),removePhoto:false});setPhoto('');setEd(true)}}>Edit profile</button>`:html`<a class="btn sm pri" href="#/friends">Find in Friends</a>`}</div>
+ <p style="margin:14px 0;white-space:pre-wrap">${u.bio||(mine?'Add a short bio so people know who you are.':'')}</p>
+ <div class="mut">${[u.college,u.course].filter(Boolean).join(' · ')}</div><div style="margin:8px 0">${(u.interests||[]).map(i=>html`<span class="chip">${i}</span>`)}</div>
+ <div class="mut">Joined ${u.createdAt?.toMillis?new Date(u.createdAt.toMillis()).toLocaleDateString():'just now'}</div>${mine&&html`<button class="btn" style="margin-top:16px;width:100%" onClick=${async()=>{try{await signOut(auth);nav('/login')}catch(e){toast(err(e),1)}}}>${Ic('out')} Log out</button>`}</div>`;
+}
+/* ---------- shell + app ---------- */
+function Shell({pf,r,children}){
+ const items=[['/home','home','Home'],['/friends','users','Friends'],['/messages','msg','Messages'],['/profile/'+pf.username,'user','Profile']];
+ const on=p=>r.split('/')[1]===p.split('/')[1]||(!r.split('/')[1]&&p==='/home');
+ const link=([p,i,l])=>html`<a key=${p} href="#${p}" class="nl ${on(p)?'on':''}" aria-label=${l}>${Ic(i)}<span>${l}</span></a>`;
+ return html`<div class="shell"><aside><span class="logo">Dostify</span>${items.map(link)}<span class="sp"></span><button class="nl" onClick=${flip}>${Ic('moon')}<span>Theme</span></button><button class="nl" onClick=${()=>signOut(auth)}>${Ic('out')}<span>Log out</span></button></aside>
+ <main class=${r.startsWith('/messages')?'w':''}>${children}</main><nav class="bn">${items.map(link)}<button class="nl" aria-label="Log out" onClick=${async()=>{try{await signOut(auth);nav('/login')}catch(e){toast(err(e),1)}}}>${Ic('out')}<span>Logout</span></button></nav></div>`;
+}
+function App(){
+ const [u,setU]=useState(undefined),[pf,setPf]=useState(undefined),[r,setR]=useState(location.hash.slice(1)||'/'),[on,setOn]=useState(navigator.onLine);
+ useEffect(()=>{const h=()=>setR(location.hash.slice(1)||'/'),o=()=>setOn(true),f=()=>setOn(false);addEventListener('hashchange',h);addEventListener('online',o);addEventListener('offline',f);return()=>{removeEventListener('hashchange',h);removeEventListener('online',o);removeEventListener('offline',f)}},[]);
+ useEffect(()=>onAuthStateChanged(auth,async x=>{setPf(undefined);setU(x);if(x){try{const s=await getDoc(doc(db,'users',x.uid));setPf(s.exists()?s.data():null)}catch(e){toast(err(e),1);setPf(null)}}}),[]);
+ const [p0,p1]=r.split('/').filter(Boolean),pub=['','login','signup','forgot'].includes(p0||'');
+ const redirect=u===null&&!pub?'/login':u&&pf&&pub?'/home':null;
+ useEffect(()=>{if(redirect)nav(redirect)},[redirect]);
+ const banner=!on&&html`<div class="off" role="alert">You're offline. Changes will sync when you reconnect.</div>`;
+ let pg;
+ if(u===undefined||(u&&pf===undefined))pg=html`<div class="auth"><${Sk}/></div>`;
+ else if(!u)pg=p0==='login'||p0==='signup'||p0==='forgot'?html`<${Auth} key=${p0} mode=${p0}/>`:html`<${Landing}/>`;
+ else if(pf===null)pg=html`<${Onboard} u=${u} done=${setPf}/>`;
+ else pg=html`<${Shell} pf=${pf} r=${r}>${p0==='friends'?html`<${Friends} pf=${pf}/>`:p0==='messages'?html`<${Messages} pf=${pf} id=${p1}/>`:p0==='profile'?html`<${Profile} key=${p1} pf=${pf} setPf=${setPf} un=${p1||pf.username}/>`:html`<${Home} pf=${pf}/>`}<//>`;
+ return html`<div>${banner}${pg}</div>`;
+}
+const Setup=()=>html`<div class="auth"><span class="logo">Dostify</span><div class="card"><h2>One more step</h2><p class="mut" style="margin-top:8px">Open <b>index.html</b>, find <b>firebaseConfig</b> near the top of the script, and paste your Firebase web app config. Full steps and the Firestore rules are in the comment at the very bottom of the file.</p></div></div>`;
+render(OK?html`<${App}/>`:html`<${Setup}/>`,document.getElementById('app'));
+document.getElementById('boot')?.remove();
+</script>
+
+<!--
+==================== SETUP (5 minutes) ====================
+1. console.firebase.google.com → Add project → Add a Web app (</>) → copy the config into `firebaseConfig` above.
+2. Build → Authentication → Get started → enable "Email/Password" and "Google".
+   Authentication → Settings → Authorized domains → add YOUR_USERNAME.github.io (and localhost for testing).
+3. Build → Firestore Database → Create database (production mode). Publish the Firestore rules below. No Firebase Storage is used: photos are compressed in the browser and saved as data URLs in Firestore; videos are limited to 350 KB because each Firestore document has a 1 MiB limit.
+4. GitHub: new repo → upload this file named index.html → Settings → Pages → Deploy from branch (main, / root).
+   Local test: run `python3 -m http.server` in this folder and open http://localhost:8000 (opening the file directly will not work).
+5. Billing: the free Spark plan is enough to start. In Google Cloud Console → Billing → Budgets & alerts, add an alert if you ever upgrade.
+6. LiveKit: set LIVEKIT_URL and LIVEKIT_TOKEN_ENDPOINT above. Build a server-side token endpoint that verifies Firebase ID tokens and creates LiveKit access tokens using the API SECRET stored in server environment variables. Never place the API SECRET in this HTML. This file adds outgoing call buttons; incoming-call accept/reject and notification flow still require implementation.
+   No composite indexes are needed for the queries in this file.
+
+==================== FIRESTORE SECURITY RULES ====================
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function me() { return request.auth.uid; }
+  function signedIn() { return request.auth != null; }
+  function pairId(m) { return m[0] < m[1] ? m[0] + '_' + m[1] : m[1] + '_' + m[0]; }
+  function otherOf(m) { return m[0] == me() ? m[1] : m[0]; }
+  function likeDoc(p) { return /databases/$(database)/documents/posts/$(p)/likes/$(me()); }
+  function myName() { return get(/databases/$(database)/documents/users/$(me())).data.username; }
+  function chatMembers(c) { return get(/databases/$(database)/documents/chats/$(c)).data.members; }
+
+  match /usernames/{n} {
+   allow read: if signedIn();
+   allow create: if signedIn() && n.matches('^[a-z0-9_]{3,20}$')
+     && request.resource.data.keys().hasOnly(['uid']) && request.resource.data.uid == me();
+  }
+  match /users/{u} {
+   allow read: if signedIn();
+   allow create: if u == me() && request.resource.data.uid == me()
+     && request.resource.data.keys().hasOnly(['uid','username','name','bio','college','course','interests','createdAt'])
+     && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.username)).data.uid == me()
+     && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 50
+     && request.resource.data.interests.size() <= 10 && request.resource.data.createdAt == request.time;
+   allow update: if u == me()
+     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','bio','college','course','interests'])
+     && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 50
+     && request.resource.data.bio.size() <= 200 && request.resource.data.interests.size() <= 10;
+  }
+  match /posts/{p} {
+   allow read: if signedIn();
+   allow create: if signedIn() && request.resource.data.keys().hasOnly(['uid','username','name','text','likeCount','createdAt','mediaUrl','mediaType'])
+     && request.resource.data.uid == me() && request.resource.data.username == myName()
+     && request.resource.data.text is string && request.resource.data.text.size() <= 1000
+     && (request.resource.data.text.size() > 0 || (request.resource.data.keys().hasAll(['mediaUrl','mediaType']) && request.resource.data.mediaUrl is string && request.resource.data.mediaType in ['image','video']))
+     && request.resource.data.likeCount == 0 && request.resource.data.createdAt == request.time;
+   allow update: if signedIn() && (
+     (resource.data.uid == me() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','edited'])
+       && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 1000)
+     || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount']) && (
+       (!exists(likeDoc(p)) && existsAfter(likeDoc(p)) && request.resource.data.likeCount == resource.data.likeCount + 1)
+       || (exists(likeDoc(p)) && !existsAfter(likeDoc(p)) && request.resource.data.likeCount == resource.data.likeCount - 1))));
+   allow delete: if resource.data.uid == me();
+   match /likes/{u} {
+    allow read: if signedIn();
+    allow create: if u == me() && getAfter(/databases/$(database)/documents/posts/$(p)).data.likeCount
+      == get(/databases/$(database)/documents/posts/$(p)).data.likeCount + 1;
+    allow delete: if u == me() && getAfter(/databases/$(database)/documents/posts/$(p)).data.likeCount
+      == get(/databases/$(database)/documents/posts/$(p)).data.likeCount - 1;
+   }
+   match /comments/{c} {
+    allow read: if signedIn();
+    allow create: if request.resource.data.keys().hasOnly(['uid','username','text','createdAt'])
+      && request.resource.data.uid == me() && request.resource.data.username == myName()
+      && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 500
+      && request.resource.data.createdAt == request.time;
+    allow delete: if resource.data.uid == me()
+      || get(/databases/$(database)/documents/posts/$(p)).data.uid == me();
+   }
+  }
+  match /stories/{storyId} {
+   allow read: if signedIn() && resource.data.expiresAt > request.time;
+   allow create: if signedIn()
+     && request.resource.data.keys().hasOnly(['uid','username','name','mediaUrl','mediaType','caption','createdAt','expiresAt'])
+     && request.resource.data.uid == me() && request.resource.data.username == myName()
+     && request.resource.data.mediaUrl is string && request.resource.data.mediaType in ['image','video']
+     && request.resource.data.caption is string && request.resource.data.caption.size() <= 200
+     && request.resource.data.createdAt == request.time
+     && request.resource.data.expiresAt > request.time
+     && request.resource.data.expiresAt <= request.time + duration.value(25, 'h');
+   allow delete: if signedIn() && resource.data.uid == me();
+   allow update: if false;
+  }
+  match /requests/{id} {
+   allow read, delete: if resource.data.from == me() || resource.data.to == me();
+   allow create: if request.resource.data.keys().hasOnly(['from','to','createdAt'])
+     && request.resource.data.from == me() && request.resource.data.to != me()
+     && id == me() + '_' + request.resource.data.to && request.resource.data.createdAt == request.time;
+  }
+  match /friendships/{id} {
+   allow read, delete: if me() in resource.data.members;
+   allow create: if request.resource.data.keys().hasOnly(['members','createdAt'])
+     && request.resource.data.members.size() == 2 && me() in request.resource.data.members
+     && id == pairId(request.resource.data.members)
+     && exists(/databases/$(database)/documents/requests/$(otherOf(request.resource.data.members) + '_' + me()));
+  }
+  match /chats/{c} {
+   allow get: if me() in c.split('_');
+   allow list: if me() in resource.data.members;
+   allow create: if request.resource.data.keys().hasOnly(['members','type','createdAt','lastAt','lastMessage','lastSender','lastRead','typing'])
+     && request.resource.data.members.size() == 2 && me() in request.resource.data.members
+     && c == pairId(request.resource.data.members)
+     && exists(/databases/$(database)/documents/friendships/$(c));
+   allow update: if me() in resource.data.members
+     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastMessage','lastAt','lastSender','lastRead','typing']);
+   match /messages/{m} {
+    allow read: if me() in chatMembers(c);
+    allow create: if me() in chatMembers(c)
+      && exists(/databases/$(database)/documents/friendships/$(c))
+      && request.resource.data.keys().hasOnly(['senderId','text','createdAt'])
+      && request.resource.data.senderId == me()
+      && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 1000
+      && request.resource.data.createdAt == request.time;
+    allow delete: if resource.data.senderId == me();
+   }
+  }
+
+  match /calls/{callId} {
+    allow create: if signedIn()
+      && request.resource.data.keys().hasOnly(['callerUid','calleeUid','chatId','kind','status','roomName','createdAt','updatedAt'])
+      && request.resource.data.callerUid == me()
+      && request.resource.data.calleeUid is string && request.resource.data.calleeUid != me()
+      && request.resource.data.kind in ['audio','video'] && request.resource.data.status == 'ringing'
+      && request.resource.data.roomName is string
+      && exists(/databases/$(database)/documents/friendships/$(request.resource.data.chatId))
+      && me() in get(/databases/$(database)/documents/friendships/$(request.resource.data.chatId)).data.members;
+    allow read: if signedIn() && (resource.data.callerUid == me() || resource.data.calleeUid == me());
+    allow update: if signedIn() && (resource.data.callerUid == me() || resource.data.calleeUid == me())
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt'])
+      && request.resource.data.status in ['ringing','accepted','rejected','ended','missed'];
+    allow delete: if signedIn() && (resource.data.callerUid == me() || resource.data.calleeUid == me());
+  }
+
+ }
+}
+
+==================== LIMITS ====================
+Firestore-only media: photos are compressed and stored inline in Firestore; videos are limited to 350 KB per clip due to the 1 MiB document limit. Instagram-like features: photo/video feed posts, likes/comments, 24-hour photo/video stories, profile pages, friend requests and direct chat. Still not built: reels editor, explore/recommendation ranking, DMs with media, story reactions/viewer lists, notifications/FCM, group chat, block/report, or shareable post URLs. LiveKit requires a deployed secure token backend; incoming-call accept/reject and call-state synchronization are not yet implemented.
+Deleting a post leaves its likes/comments subcollection docs behind (unreachable from the UI). Messages are NOT end-to-end encrypted.
+Typing indicator uses device clocks, so a badly wrong clock can hide it. Test the rules with the Firebase Emulator Suite before real launch.
+-->
+</body>
+</html>

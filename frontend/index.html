@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content" />
+  <title>Dostify — Apne Log, Apni Duniya.</title>
+  <meta name="description" content="Real-time messaging, voice notes, HD media, audio/video calls, 24-hour status updates, and campus feed." />
+  <meta name="theme-color" content="#008069" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Dostify" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('dostify-theme');
+        var theme = saved || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.dataset.theme = theme;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', theme === 'dark' ? '#111b21' : '#008069');
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="boot" class="boot-screen">
+    <div class="boot-mark">
+      <img src="./icon.svg" width="60" height="60" alt="Dostify" />
+    </div>
+    <div class="boot-title">Dostify</div>
+    <p id="bootmsg" class="boot-sub">Opening your conversations…</p>
+  </div>
+  <noscript>Dostify needs JavaScript enabled to run.</noscript>
+  <script>
+    (function () {
+      var msg = document.getElementById('bootmsg');
+      var failed = false;
+      function showError(text) {
+        failed = true;
+        if (document.getElementById('boot') && msg) {
+          msg.textContent = 'Could not start: ' + text;
+        }
+      }
+      window.addEventListener('error', function (e) {
+        showError(e.message || 'a script failed to load.');
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        var r = e.reason;
+        showError(String((r && r.message) || r || 'unexpected error'));
+      });
+      setTimeout(function () {
+        if (document.getElementById('boot') && !failed && msg) {
+          msg.textContent = 'Taking longer than usual. Serve Dostify over HTTPS or http://localhost.';
+        }
+      }, 6500);
+    })();
+  </script>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Dostify">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00a884"/>
+      <stop offset="100%" stop-color="#006b57"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#bg)"/>
+  <path d="M64 26c-22.1 0-40 16.4-40 36.6 0 8.5 3.2 16.3 8.5 22.5L26 102l19.3-5.9c5.7 2 12 3.1 18.7 3.1 22.1 0 40-16.4 40-36.6S86.1 26 64 26z" fill="#ffffff"/>
+  <path d="M51 54h13c8.3 0 14 4.8 14 12.2 0 7.5-5.7 12.3-14 12.3H51V54zm8 6.8v11h4.6c4 0 6.4-2 6.4-5.5s-2.4-5.5-6.4-5.5H59z" fill="#008069"/>
+  <circle cx="80" cy="49" r="4" fill="#00a884"/>
+</svg>
