@@ -144,7 +144,15 @@ export async function testConnection(): Promise<boolean> {
 }
 
 export function friendlyFirebaseError(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error);
+  let raw = error instanceof Error ? error.message : String(error);
+  try {
+    if (raw.startsWith('{') && raw.includes('"error"')) {
+      const parsed = JSON.parse(raw) as { error?: string };
+      if (parsed.error) raw = parsed.error;
+    }
+  } catch {
+    // keep raw
+  }
   const code = (error as { code?: string })?.code || '';
   if (code === 'auth/popup-closed-by-user' || raw.includes('popup-closed-by-user')) {
     return 'Google sign-in was cancelled.';
@@ -159,7 +167,10 @@ export function friendlyFirebaseError(error: unknown): string {
     return 'Browser local database timed out. Storage switched to fast mode — please tap Continue with Google once more.';
   }
   if (code === 'permission-denied' || raw.includes('permission-denied') || raw.includes('insufficient permissions')) {
-    return 'Firestore permission denied. Please publish the latest firestore.rules in Firebase Console.';
+    return 'Permission denied by Firestore rules. Please refresh the app and try again.';
+  }
+  if (code === 'failed-precondition' || raw.includes('requires an index')) {
+    return 'Firestore index is updating. Please retry in a moment.';
   }
   if (raw.includes('Quota exceeded')) {
     return 'Firestore daily quota exceeded. It resets at midnight Pacific time.';

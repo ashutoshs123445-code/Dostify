@@ -40,7 +40,7 @@ import {
   fetchOwnProfile,
   loadSettingsFromFirestore,
   logCallToFirestore,
-  lookupExactUserByUsername,
+  lookupExactUserResult,
   postStatusToFirestore,
   removeFriendship,
   removeStarredFromFirestore,
@@ -308,6 +308,8 @@ export default function App() {
   const [incomingRequests, setIncomingRequests] = useState<FriendRequestEntry[]>([]);
   const [outgoingRequests, setOutgoingRequests] = useState<FriendRequestEntry[]>([]);
   const [friends, setFriends] = useState<DirectoryUser[]>([]);
+  const [requestBusyId, setRequestBusyId] = useState<string | null>(null);
+  const [requestsError, setRequestsError] = useState('');
 
   // Menus & Modals
   const [showOverflowMenu, setShowOverflowMenu] = useState(false);
@@ -428,10 +430,30 @@ export default function App() {
               needsOnboarding?: boolean;
             };
             if (meRes.ok && meData.user) {
+              const otpUid = meData.user.id;
+              const otpEmail = meData.user.email || '';
               setAuthToken(storedToken);
+              setFbUid(otpUid);
+              setFbEmail(otpEmail);
+              localStorage.setItem('dostify_otp_session', JSON.stringify({ uid: otpUid, email: otpEmail }));
+              try {
+                const profile = await fetchOwnProfile(otpUid, otpEmail);
+                if (profile) {
+                  setCurrentUser(profile);
+                  setProfileName(profile.name);
+                  setProfileUsername(profile.username);
+                  setProfileAbout(profile.about);
+                  setNeedsOnboarding(false);
+                  void setPresenceOnline(otpUid, true);
+                  const savedSettings = await loadSettingsFromFirestore(otpUid);
+                  setSettings(savedSettings);
+                  setAuthReady(true);
+                  return;
+                }
+              } catch (err) {
+                console.warn('OTP Firestore hydration error:', err);
+              }
               setCurrentUser(meData.user);
-              setFbUid(meData.user.id);
-              setFbEmail(meData.user.email);
               setProfileName(meData.user.name || '');
               setProfileUsername(meData.user.username || '');
               setProfileAbout(meData.user.about || '');
@@ -442,6 +464,31 @@ export default function App() {
           } catch {
             // token expired
           }
+        }
+        try {
+          const cachedRaw = localStorage.getItem('dostify_otp_session');
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw) as { uid?: string; email?: string };
+            if (cached?.uid && cached?.email) {
+              const profile = await fetchOwnProfile(cached.uid, cached.email);
+              if (profile) {
+                setFbUid(cached.uid);
+                setFbEmail(cached.email);
+                setCurrentUser(profile);
+                setProfileName(profile.name);
+                setProfileUsername(profile.username);
+                setProfileAbout(profile.about);
+                setNeedsOnboarding(false);
+                void setPresenceOnline(cached.uid, true);
+                const savedSettings = await loadSettingsFromFirestore(cached.uid);
+                setSettings(savedSettings);
+                setAuthReady(true);
+                return;
+              }
+            }
+          }
+        } catch {
+          // ignore corrupted cache
         }
         setFbUid('');
         setFbEmail('');
@@ -515,9 +562,12 @@ export default function App() {
 
   // Permanent live Firestore subscriptions (NEVER wiped on logout/restart/push)
   useEffect(() => {
-    if (!fbUid || !currentUser || needsOnboarding) return;
+    const activeUid = fbUid || currentUser?.id || '';
+    if (!activeUid || !currentUser || needsOnboarding) return;
+    setRequestsError('');
+    const onReqErr = (err: unknown) => setRequestsError(friendlyFirebaseError(err));
     const unsubs = [
-      subscribeChats(fbUid, (rows) => {
+      subscribeChats(activeUid, (rows) => {
         setChats((prev) => {
           const prevMap = new Map(prev.map((c) => [c.id, c]));
           return rows.map((r) => ({
@@ -526,17 +576,24 @@ export default function App() {
           }));
         });
       }),
-      subscribeIncomingRequests(fbUid, setIncomingRequests),
-      subscribeOutgoingRequests(fbUid, setOutgoingRequests),
-      subscribeFriends(fbUid, setFriends),
-      subscribeCalls(fbUid, setCallLogs),
+      subscribeIncomingRequests(
+        activeUid,
+        (items) => {
+          setRequestsError('');
+          setIncomingRequests(items);
+        },
+        onReqErr,
+      ),
+      subscribeOutgoingRequests(activeUid, setOutgoingRequests, onReqErr),
+      subscribeFriends(activeUid, setFriends, onReqErr),
+      subscribeCalls(activeUid, setCallLogs),
       subscribeStatuses(setStatuses),
-      subscribePosts(fbUid, setPosts),
+      subscribePosts(activeUid, setPosts),
       subscribeCommunities(setCommunities),
       subscribeEvents(setEvents),
-      subscribeBroadcasts(fbUid, setBroadcasts),
-      subscribeScheduledCalls(fbUid, setScheduledCalls),
-      subscribeStarred(fbUid, setStarred),
+      subscribeBroadcasts(activeUid, setBroadcasts),
+      subscribeScheduledCalls(activeUid, setScheduledCalls),
+      subscribeStarred(activeUid, setStarred),
     ];
 
     setDevices([
@@ -554,7 +611,7 @@ export default function App() {
     }
 
     const handleBeforeUnload = () => {
-      void setPresenceOnline(fbUid, false);
+      void setPresenceOnline(activeUid, false);
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
 
@@ -693,7 +750,7 @@ export default function App() {
       }
 
       if (d.customToken) {
-        signInWithCustomToken(auth, d.customToken).catch(() => {});
+        await signInWithCustomToken(auth, d.customToken).catch(() => {});
       }
 
       const activeToken = d.token || d.customToken || '';
@@ -705,22 +762,49 @@ export default function App() {
       const verifiedEmail = d.user?.email || d.email || emailInput.trim().toLowerCase();
       const verifiedUid = d.user?.id || d.uid || `u_${verifiedEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
 
-      const resolvedUser: AuthUser = d.user || {
-        id: verifiedUid,
-        email: verifiedEmail,
-        name: '',
-        username: '',
-        about: 'Hey there! I am using Dostify.',
-        avatarHue: 1,
-      };
+      // Avoid uid mismatch if another Firebase Auth Google user was previously signed in
+      if (!d.customToken && auth.currentUser && auth.currentUser.uid !== verifiedUid) {
+        await signOut(auth).catch(() => {});
+      }
 
-      setCurrentUser(resolvedUser);
-      setFbUid(verifiedUid);
-      setFbEmail(verifiedEmail);
-      setProfileName(resolvedUser.name || '');
-      setProfileUsername(resolvedUser.username || '');
-      setProfileAbout(resolvedUser.about || '');
-      setNeedsOnboarding(Boolean(d.needsOnboarding || !resolvedUser.name || !resolvedUser.username));
+      localStorage.setItem('dostify_otp_session', JSON.stringify({ uid: verifiedUid, email: verifiedEmail }));
+
+      let firestoreProfile: AuthUser | null = null;
+      try {
+        firestoreProfile = await fetchOwnProfile(verifiedUid, verifiedEmail);
+      } catch (err) {
+        console.warn('Could not load OTP profile from Firestore:', err);
+      }
+
+      if (firestoreProfile) {
+        setCurrentUser(firestoreProfile);
+        setFbUid(verifiedUid);
+        setFbEmail(verifiedEmail);
+        setProfileName(firestoreProfile.name);
+        setProfileUsername(firestoreProfile.username);
+        setProfileAbout(firestoreProfile.about);
+        setNeedsOnboarding(false);
+        void setPresenceOnline(verifiedUid, true);
+        const savedSettings = await loadSettingsFromFirestore(verifiedUid);
+        setSettings(savedSettings);
+      } else {
+        const resolvedUser: AuthUser = d.user || {
+          id: verifiedUid,
+          email: verifiedEmail,
+          name: '',
+          username: '',
+          about: 'Hey there! I am using Dostify.',
+          avatarHue: 1,
+        };
+        setCurrentUser(resolvedUser);
+        setFbUid(verifiedUid);
+        setFbEmail(verifiedEmail);
+        setProfileName(resolvedUser.name || '');
+        setProfileUsername(resolvedUser.username || '');
+        setProfileAbout(resolvedUser.about || '');
+        setNeedsOnboarding(Boolean(d.needsOnboarding || !resolvedUser.name || !resolvedUser.username));
+      }
+
       setOtpDigits(['', '', '', '', '', '']);
       setOtpStep('email');
       setAuthError('');
@@ -736,22 +820,6 @@ export default function App() {
   const saveProfileRequest = async (name: string, username: string, about: string): Promise<string | null> => {
     const uid = fbUid || currentUser?.id;
     if (!uid) return 'Please sign in first.';
-
-    // Sync with server backend when session token exists
-    if (authToken) {
-      try {
-        await fetch('/api/users/profile', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${authToken}`,
-          },
-          body: JSON.stringify({ name, username, about }),
-        });
-      } catch {
-        // ignore
-      }
-    }
 
     try {
       const saved = await createOrUpdateUserProfile({
@@ -770,22 +838,33 @@ export default function App() {
       } else if (currentUser?.photoUrl && !needsOnboarding) {
         saved.photoUrl = currentUser.photoUrl;
       }
+
+      // Sync with server backend when session token exists (non-blocking)
+      if (authToken) {
+        void fetch('/api/users/profile', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({ name: saved.name, username: saved.username, about: saved.about }),
+        }).catch(() => {});
+      }
+
       setCurrentUser(saved);
       setNeedsOnboarding(false);
       return null;
-    } catch {
-      // If Firestore rules fail because auth is OTP-only, update local state cleanly so user is never blocked
-      setCurrentUser((prev) => (prev ? { ...prev, name, username, about } : prev));
-      setNeedsOnboarding(false);
-      return null;
+    } catch (err) {
+      return friendlyFirebaseError(err);
     }
   };
 
   const handleUploadAvatar = async (file: File): Promise<string | null> => {
-    if (!fbUid) return 'Please sign in first.';
+    const uid = fbUid || currentUser?.id;
+    if (!uid) return 'Please sign in first.';
     try {
       const dataUrl = await compressImageToAvatarDataUrl(file);
-      await saveUserAvatar(fbUid, dataUrl);
+      await saveUserAvatar(uid, dataUrl);
       setCurrentUser((prev) => (prev ? { ...prev, photoUrl: dataUrl } : prev));
       return null;
     } catch (err) {
@@ -794,9 +873,10 @@ export default function App() {
   };
 
   const handleRemoveAvatar = async (): Promise<string | null> => {
-    if (!fbUid) return 'Please sign in first.';
+    const uid = fbUid || currentUser?.id;
+    if (!uid) return 'Please sign in first.';
     try {
-      await removeUserAvatar(fbUid);
+      await removeUserAvatar(uid);
       setCurrentUser((prev) => (prev ? { ...prev, photoUrl: undefined } : prev));
       return null;
     } catch (err) {
@@ -827,7 +907,11 @@ export default function App() {
     }
     await signOut(auth).catch(() => {});
     localStorage.removeItem('dostify_token');
+    localStorage.removeItem('dostify_otp_session');
     setAuthToken('');
+    setFbUid('');
+    setFbEmail('');
+    setFbPhoto('');
     setCurrentUser(null);
     setNeedsOnboarding(false);
     setChats([]);
@@ -835,9 +919,12 @@ export default function App() {
     setIncomingRequests([]);
     setOutgoingRequests([]);
     setFriends([]);
+    setRequestsError('');
+    setRequestBusyId(null);
     setExactLookupResult(null);
     setExactLookupAttempted(false);
     setExactLookupQuery('');
+    setExactLookupError('');
     setOtpStep('email');
     setOtpDigits(['', '', '', '', '', '']);
     setAuthError('');
@@ -1472,15 +1559,26 @@ export default function App() {
       return;
     }
     const myUid = fbUid || currentUser?.id || '';
-    if (!myUid) return;
+    if (!myUid) {
+      setExactLookupError('Please sign in first.');
+      return;
+    }
+    if (currentUser?.username && cleaned === currentUser.username.toLowerCase()) {
+      setExactLookupError(`That's your own User ID (@${cleaned}).`);
+      return;
+    }
     setExactLookupBusy(true);
     try {
-      let found: DirectoryUser | null = null;
-      try {
-        found = await lookupExactUserByUsername(cleaned, myUid);
-      } catch (fbErr) {
-        console.warn('Firestore lookup error, attempting backend search fallback:', fbErr);
+      const lookup = await lookupExactUserResult(cleaned, myUid);
+      if (lookup.status === 'self') {
+        setExactLookupError(`That's your own User ID (@${cleaned}).`);
+        return;
       }
+      if (lookup.status === 'invalid') {
+        setExactLookupError('Enter exact User ID (3–20 lowercase letters, numbers, or _).');
+        return;
+      }
+      let found: DirectoryUser | null = lookup.user;
 
       if (!found && authToken) {
         try {
@@ -1488,7 +1586,7 @@ export default function App() {
             headers: { Authorization: `Bearer ${authToken}` },
           });
           const data = (await res.json().catch(() => ({}))) as { ok?: boolean; users?: DirectoryUser[] };
-          if (res.ok && data.users && data.users.length > 0) {
+          if (res.ok && data.users && data.users.length > 0 && data.users[0].id !== myUid) {
             found = data.users[0];
           }
         } catch {
@@ -1505,10 +1603,109 @@ export default function App() {
     }
   };
 
-  const openDirectWithUser = async (user: DirectoryUser) => {
-    if (!fbUid) return;
+  const handleSendFriendRequest = async (target: DirectoryUser) => {
+    const myUid = fbUid || currentUser?.id || '';
+    if (!myUid) return;
+    setExactLookupError('');
+    setRequestsError('');
+    setRequestBusyId(`send:${target.id}`);
     try {
-      const chatId = await ensureDirectChat(fbUid, user.id);
+      const outcome = await sendFriendRequest(myUid, target.id, {
+        fromName: currentUser?.name || '',
+        fromUsername: currentUser?.username || '',
+        toName: target.name || '',
+        toUsername: target.username || '',
+      });
+      if (outcome === 'already_friends') {
+        showToast(`You are already friends with @${target.username}.`);
+      } else if (outcome === 'accepted') {
+        showToast(`Connected with @${target.username}!`);
+      } else {
+        showToast(`Request sent to @${target.username}`);
+      }
+    } catch (err) {
+      const msg = friendlyFirebaseError(err);
+      setExactLookupError(msg);
+      setRequestsError(msg);
+      showToast(msg);
+    } finally {
+      setRequestBusyId(null);
+    }
+  };
+
+  const handleAcceptFriendRequest = async (fromUid: string, label: string) => {
+    const myUid = fbUid || currentUser?.id || '';
+    if (!myUid) return;
+    setRequestsError('');
+    setRequestBusyId(`accept:${fromUid}`);
+    try {
+      await acceptFriendRequest(myUid, fromUid);
+      showToast(`Now friends with ${label}!`);
+    } catch (err) {
+      const msg = friendlyFirebaseError(err);
+      setRequestsError(msg);
+      showToast(msg);
+    } finally {
+      setRequestBusyId(null);
+    }
+  };
+
+  const handleDeclineFriendRequest = async (fromUid: string) => {
+    const myUid = fbUid || currentUser?.id || '';
+    if (!myUid) return;
+    setRequestsError('');
+    setRequestBusyId(`decline:${fromUid}`);
+    try {
+      await declineFriendRequest(myUid, fromUid);
+      showToast('Request declined.');
+    } catch (err) {
+      const msg = friendlyFirebaseError(err);
+      setRequestsError(msg);
+      showToast(msg);
+    } finally {
+      setRequestBusyId(null);
+    }
+  };
+
+  const handleCancelFriendRequest = async (toUid: string) => {
+    const myUid = fbUid || currentUser?.id || '';
+    if (!myUid) return;
+    setRequestsError('');
+    setRequestBusyId(`cancel:${toUid}`);
+    try {
+      await cancelFriendRequest(myUid, toUid);
+      showToast('Request cancelled.');
+    } catch (err) {
+      const msg = friendlyFirebaseError(err);
+      setRequestsError(msg);
+      showToast(msg);
+    } finally {
+      setRequestBusyId(null);
+    }
+  };
+
+  const handleRemoveFriend = async (otherUid: string, label: string) => {
+    const myUid = fbUid || currentUser?.id || '';
+    if (!myUid) return;
+    setRequestsError('');
+    setRequestBusyId(`remove:${otherUid}`);
+    try {
+      await removeFriendship(myUid, otherUid);
+      showToast(`Removed ${label}.`);
+    } catch (err) {
+      const msg = friendlyFirebaseError(err);
+      setRequestsError(msg);
+      showToast(msg);
+    } finally {
+      setRequestBusyId(null);
+    }
+  };
+
+  const openDirectWithUser = async (user: DirectoryUser) => {
+    const myUid = fbUid || currentUser?.id || '';
+    if (!myUid) return;
+    try {
+      const chatId = await ensureDirectChat(myUid, user.id);
       setActiveId(chatId);
       setTab('chats');
       setMobileChatOpen(true);
@@ -1520,9 +1717,10 @@ export default function App() {
 
   const createGroupChat = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!groupNameInput.trim() || !fbUid) return;
+    const myUid = fbUid || currentUser?.id || '';
+    if (!groupNameInput.trim() || !myUid) return;
     try {
-      const chatId = await createGroupChatDoc(fbUid, groupNameInput.trim(), selectedGroupMembers);
+      const chatId = await createGroupChatDoc(myUid, groupNameInput.trim(), selectedGroupMembers);
       setActiveId(chatId);
       setTab('chats');
       setMobileChatOpen(true);
@@ -2812,6 +3010,9 @@ export default function App() {
             {exactLookupError && (
               <div className="mt-2 rounded-lg bg-red-500/10 px-3 py-1.5 text-xs text-red-500">{exactLookupError}</div>
             )}
+            {requestsError && requestsError !== exactLookupError && (
+              <div className="mt-2 rounded-lg bg-red-500/10 px-3 py-1.5 text-xs text-red-500">{requestsError}</div>
+            )}
 
             <div className="mt-3 flex-1 space-y-4 overflow-y-auto pr-0.5">
               {/* Exact Lookup Result Card */}
@@ -2827,6 +3028,10 @@ export default function App() {
                     const isFriend = friends.some((f) => f.id === u.id);
                     const isOut = outgoingRequests.some((r) => r.to === u.id);
                     const isIn = incomingRequests.some((r) => r.from === u.id);
+                    const isBusy =
+                      requestBusyId === `send:${u.id}` ||
+                      requestBusyId === `accept:${u.id}` ||
+                      requestBusyId === `cancel:${u.id}`;
                     return (
                       <div className="flex items-center justify-between gap-3 rounded-xl border border-[#00a884]/35 bg-[#e7f6f2]/50 p-3 dark:bg-[#103529]/35">
                         <div className="flex min-w-0 items-center gap-3">
@@ -2841,16 +3046,16 @@ export default function App() {
                             Message
                           </button>
                         ) : isIn ? (
-                          <button type="button" onClick={() => fbUid && void acceptFriendRequest(fbUid, u.id).then(() => showToast(`Connected with @${u.username}!`))} className="shrink-0 rounded-full bg-[#00a884] px-3.5 py-1.5 text-xs font-semibold text-[#0b141a]">
-                            Accept
+                          <button type="button" disabled={isBusy} onClick={() => void handleAcceptFriendRequest(u.id, `@${u.username}`)} className="shrink-0 rounded-full bg-[#00a884] px-3.5 py-1.5 text-xs font-semibold text-[#0b141a] disabled:opacity-60">
+                            {requestBusyId === `accept:${u.id}` ? '…' : 'Accept'}
                           </button>
                         ) : isOut ? (
-                          <button type="button" onClick={() => fbUid && void cancelFriendRequest(fbUid, u.id).then(() => showToast('Request cancelled.'))} className="shrink-0 rounded-full border border-[#d1d7db] px-3.5 py-1.5 text-xs font-semibold dark:border-[#2a3942]">
-                            Requested
+                          <button type="button" disabled={isBusy} onClick={() => void handleCancelFriendRequest(u.id)} className="shrink-0 rounded-full border border-[#d1d7db] px-3.5 py-1.5 text-xs font-semibold disabled:opacity-60 dark:border-[#2a3942]">
+                            {requestBusyId === `cancel:${u.id}` ? '…' : 'Requested'}
                           </button>
                         ) : (
-                          <button type="button" onClick={() => fbUid && void sendFriendRequest(fbUid, u.id).then(() => showToast(`Request sent to @${u.username}`))} className="shrink-0 rounded-full bg-[#008069] px-3.5 py-1.5 text-xs font-semibold text-white">
-                            Send Request
+                          <button type="button" disabled={isBusy} onClick={() => void handleSendFriendRequest(u)} className="shrink-0 rounded-full bg-[#008069] px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-60">
+                            {requestBusyId === `send:${u.id}` ? 'Sending…' : 'Send Request'}
                           </button>
                         )}
                       </div>
@@ -2876,8 +3081,12 @@ export default function App() {
                           </div>
                         </div>
                         <div className="flex shrink-0 gap-1.5">
-                          <button type="button" onClick={() => fbUid && void acceptFriendRequest(fbUid, req.from).then(() => showToast(`Now friends with @${req.user.username}!`))} className="rounded-full bg-[#008069] px-3 py-1 text-xs font-semibold text-white">Accept</button>
-                          <button type="button" onClick={() => fbUid && void declineFriendRequest(fbUid, req.from)} className="rounded-full border border-[#d1d7db] px-2.5 py-1 text-xs dark:border-[#2a3942]">Decline</button>
+                          <button type="button" disabled={requestBusyId === `accept:${req.from}` || requestBusyId === `decline:${req.from}`} onClick={() => void handleAcceptFriendRequest(req.from, `@${req.user.username}`)} className="rounded-full bg-[#008069] px-3 py-1 text-xs font-semibold text-white disabled:opacity-60">
+                            {requestBusyId === `accept:${req.from}` ? '…' : 'Accept'}
+                          </button>
+                          <button type="button" disabled={requestBusyId === `accept:${req.from}` || requestBusyId === `decline:${req.from}`} onClick={() => void handleDeclineFriendRequest(req.from)} className="rounded-full border border-[#d1d7db] px-2.5 py-1 text-xs disabled:opacity-60 dark:border-[#2a3942]">
+                            {requestBusyId === `decline:${req.from}` ? '…' : 'Decline'}
+                          </button>
                         </div>
                       </div>
                     ))}
@@ -2901,8 +3110,8 @@ export default function App() {
                             <div className="truncate text-xs text-[#667781]">@{req.user.username}</div>
                           </div>
                         </div>
-                        <button type="button" onClick={() => fbUid && void cancelFriendRequest(fbUid, req.to)} className="shrink-0 rounded-full border border-[#d1d7db] px-3 py-1 text-xs dark:border-[#2a3942]">
-                          Cancel
+                        <button type="button" disabled={requestBusyId === `cancel:${req.to}`} onClick={() => void handleCancelFriendRequest(req.to)} className="shrink-0 rounded-full border border-[#d1d7db] px-3 py-1 text-xs disabled:opacity-60 dark:border-[#2a3942]">
+                          {requestBusyId === `cancel:${req.to}` ? '…' : 'Cancel'}
                         </button>
                       </div>
                     ))}
@@ -2933,7 +3142,7 @@ export default function App() {
                         <button type="button" onClick={() => void openDirectWithUser(u)} className="rounded-full bg-[#008069]/15 px-3 py-1 text-xs font-semibold text-[#008069] dark:text-[#00a884]">
                           Message
                         </button>
-                        <button type="button" onClick={() => fbUid && void removeFriendship(fbUid, u.id)} className="p-1 text-[#667781] hover:text-red-500" aria-label="Remove friend">
+                        <button type="button" disabled={requestBusyId === `remove:${u.id}`} onClick={() => void handleRemoveFriend(u.id, `@${u.username}`)} className="p-1 text-[#667781] hover:text-red-500 disabled:opacity-50" aria-label="Remove friend">
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>

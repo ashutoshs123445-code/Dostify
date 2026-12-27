@@ -26,7 +26,12 @@ const BREVO_API_KEY = (process.env.BREVO_API_KEY || '').trim();
 const BREVO_SENDER_EMAIL = (process.env.BREVO_SENDER_EMAIL || '').trim();
 const BREVO_SENDER_NAME = (process.env.BREVO_SENDER_NAME || 'Dostify').trim();
 const STRICT_GMAIL_ONLY = String(process.env.STRICT_GMAIL_ONLY || 'true').toLowerCase() !== 'false';
-const SESSION_SECRET = (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET =
+  (process.env.SESSION_SECRET || '').trim() ||
+  crypto
+    .createHash('sha256')
+    .update(`dostify-session:${process.env.BREVO_API_KEY || ''}:${process.env.LIVEKIT_API_SECRET || ''}:${process.env.VAPID_PRIVATE_KEY || 'local-dev'}`)
+    .digest('hex');
 const OTP_SECRET = (process.env.OTP_SECRET || '').trim();
 
 const APP_URL = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
@@ -259,7 +264,16 @@ function isValidEmail(email: string): boolean {
 }
 
 function isValidUsername(raw: string): boolean {
-  return /^[a-z0-9_]{3,24}$/.test(raw);
+  return /^[a-z0-9_]{3,20}$/.test(raw);
+}
+
+function deterministicUidForEmail(email: string): string {
+  const hash = crypto
+    .createHash('sha256')
+    .update(`dostify-email:${email.trim().toLowerCase()}`)
+    .digest('hex')
+    .slice(0, 16);
+  return `u_${hash}`;
 }
 
 function formatClock(ms: number): string {
@@ -288,13 +302,13 @@ function timingSafeHexEqual(a: string, b: string): boolean {
   }
 }
 
-function signSessionToken(userId: string): string {
-  const payload = Buffer.from(JSON.stringify({ uid: userId, iat: Date.now() })).toString('base64url');
+function signSessionToken(userId: string, email = ''): string {
+  const payload = Buffer.from(JSON.stringify({ uid: userId, email, iat: Date.now() })).toString('base64url');
   const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
 
-function verifySessionToken(token: string): string | null {
+function verifySessionToken(token: string): { uid: string; email: string } | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
@@ -303,8 +317,9 @@ function verifySessionToken(token: string): string | null {
     const ba = Buffer.from(sig);
     const bb = Buffer.from(expected);
     if (ba.length !== bb.length || !crypto.timingSafeEqual(ba, bb)) return null;
-    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { uid?: string };
-    return typeof parsed.uid === 'string' && parsed.uid ? parsed.uid : null;
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { uid?: string; email?: string };
+    if (typeof parsed.uid !== 'string' || !parsed.uid) return null;
+    return { uid: parsed.uid, email: typeof parsed.email === 'string' ? parsed.email : '' };
   } catch {
     return null;
   }
@@ -691,9 +706,26 @@ function formatChatForUser(chat: ChatRecord, userId: string): Record<string, unk
 function getAuthenticatedUser(req: express.Request): UserAccount | null {
   const header = String(req.headers.authorization || '');
   if (!header.startsWith('Bearer ')) return null;
-  const uid = verifySessionToken(header.slice(7).trim());
-  if (!uid) return null;
-  return usersById.get(uid) || null;
+  const verified = verifySessionToken(header.slice(7).trim());
+  if (!verified) return null;
+  let user = usersById.get(verified.uid) || null;
+  if (!user && verified.email) {
+    // Re-hydrate across server restarts so valid sessions never drop
+    const now = Date.now();
+    user = {
+      id: verified.uid,
+      email: verified.email,
+      name: '',
+      username: '',
+      about: 'Hey there! I am using Dostify.',
+      avatarHue: hueFromId(verified.uid),
+      createdAt: now,
+      lastSeen: now,
+    };
+    usersById.set(verified.uid, user);
+    userIdByEmail.set(verified.email, verified.uid);
+  }
+  return user;
 }
 
 /* ============================================================================
@@ -828,10 +860,9 @@ app.post('/api/auth/verify-otp', (req, res) => {
 
   otpStore.delete(email);
 
-  let userId = userIdByEmail.get(email);
-  let user = userId ? usersById.get(userId) : undefined;
+  let userId = userIdByEmail.get(email) || deterministicUidForEmail(email);
+  let user = usersById.get(userId);
   if (!user) {
-    userId = `u_${crypto.randomBytes(6).toString('hex')}`;
     user = {
       id: userId,
       email,
@@ -854,7 +885,7 @@ app.post('/api/auth/verify-otp', (req, res) => {
   if (devices.length > 8) devices.length = 8;
   devicesByUser.set(user.id, devices);
 
-  const token = signSessionToken(user.id);
+  const token = signSessionToken(user.id, user.email);
   return res.json({
     ok: true,
     token,
@@ -885,7 +916,7 @@ app.post('/api/users/profile', (req, res) => {
     return res.status(400).json({ error: 'Enter your name (at least 2 characters).' });
   }
   if (!isValidUsername(rawUsername)) {
-    return res.status(400).json({ error: 'Username must be 3–24 chars (lowercase letters, numbers, underscore).' });
+    return res.status(400).json({ error: 'Username must be 3–20 chars (lowercase letters, numbers, underscore).' });
   }
 
   const existingOwner = userIdByUsername.get(rawUsername);

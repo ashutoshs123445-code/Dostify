@@ -355,8 +355,24 @@ export function FriendsView({ profile }) {
         getUsers(outSnap.docs.map((d) => d.data().to)),
         getUsers(frSnap.docs.map((d) => d.data().members.find((m) => m !== profile.uid))),
       ]);
-      setIncoming(inUsers.filter(Boolean));
-      setOutgoing(outUsers.filter(Boolean));
+      const mkFallback = (uid, name, username) => ({
+        uid,
+        name: name || (username ? `@${username}` : 'Dostify User'),
+        username: username || String(uid || '').slice(0, 8),
+        photo: '',
+      });
+      setIncoming(
+        inSnap.docs.map((d, i) => {
+          const data = d.data();
+          return inUsers[i] || mkFallback(data.from, data.fromName, data.fromUsername);
+        }),
+      );
+      setOutgoing(
+        outSnap.docs.map((d, i) => {
+          const data = d.data();
+          return outUsers[i] || mkFallback(data.to, data.toName, data.toUsername);
+        }),
+      );
       setFriends(frUsers.filter(Boolean));
     } catch (e) {
       toast(errText(e), true);
@@ -398,9 +414,24 @@ export function FriendsView({ profile }) {
 
   const sendRequest = async (u) => {
     try {
+      const frSnap = await getDoc(doc(db, 'friendships', pairId(profile.uid, u.uid)));
+      if (frSnap.exists()) {
+        toast(`You are already friends with @${u.username}`);
+        await loadAll();
+        return;
+      }
+      const revSnap = await getDoc(doc(db, 'requests', `${u.uid}_${profile.uid}`));
+      if (revSnap.exists()) {
+        await acceptRequest(u);
+        return;
+      }
       await setDoc(doc(db, 'requests', `${profile.uid}_${u.uid}`), {
         from: profile.uid,
         to: u.uid,
+        fromName: String(profile.name || '').slice(0, 60),
+        fromUsername: String(profile.username || '').slice(0, 24),
+        toName: String(u.name || '').slice(0, 60),
+        toUsername: String(u.username || '').slice(0, 24),
         createdAt: serverTimestamp(),
       });
       sendPushNotify({ type: 'friend_request', recipientUid: u.uid });
@@ -777,6 +808,10 @@ export function ProfileView({ profile, setProfile, username, theme, onToggleThem
                               await setDoc(doc(db, 'requests', `${profile.uid}_${user.uid}`), {
                                 from: profile.uid,
                                 to: user.uid,
+                                fromName: String(profile.name || '').slice(0, 60),
+                                fromUsername: String(profile.username || '').slice(0, 24),
+                                toName: String(user.name || '').slice(0, 60),
+                                toUsername: String(user.username || '').slice(0, 24),
                                 createdAt: serverTimestamp(),
                               });
                               sendPushNotify({ type: 'friend_request', recipientUid: user.uid });

@@ -10,10 +10,6 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     // Shared Helpers
     // -------------------------------------------------------------------------
-    function me() {
-      return request.auth != null ? request.auth.uid : '';
-    }
-
     function incoming() { return request.resource.data; }
     function existing() { return resource.data; }
 
@@ -41,7 +37,7 @@ service cloud.firestore {
 
     function isValidUserFields(d) {
       return d.uid is string && isValidId(d.uid)
-        && (request.auth == null || d.uid == me())
+        && (request.auth == null || d.uid == request.auth.uid)
         && isValidUsername(d.username)
         && d.name is string && d.name.size() >= 1 && d.name.size() <= 50
         && (!('bio' in d) || (d.bio is string && d.bio.size() <= 200))
@@ -130,6 +126,7 @@ service cloud.firestore {
 
     function isValidBroadcast(d) {
       return d.name is string && d.name.size() >= 1 && d.name.size() <= 60
+        && d.ownerId is string && d.ownerId.size() >= 1 && d.ownerId.size() <= 128
         && d.recipientIds is list && d.recipientIds.size() <= 100
         && (!('lastSentText' in d) || (d.lastSentText is string && d.lastSentText.size() <= 400))
         && (!('lastSentAt' in d) || (d.lastSentAt is number && d.lastSentAt >= 0));
@@ -157,12 +154,12 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     match /usernames/{uname} {
       allow get: if isValidUsername(uname);
-      // Hard Privacy: Prevent scraping or suggestions
       allow list: if false;
       allow create: if isValidUsername(uname)
         && incoming().keys().hasAll(['uid'])
         && incoming().keys().hasOnly(['uid', 'createdAt'])
         && isValidId(incoming().uid)
+        && (request.auth == null || incoming().uid == request.auth.uid)
         && (!('createdAt' in incoming()) || incoming().createdAt == request.time);
       allow update, delete: if false;
     }
@@ -172,10 +169,10 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     match /users/{uid} {
       allow get: if isValidId(uid);
-      // HARD PRIVACY: Prevent scraping / random user suggestions across the whole app
       allow list: if false;
 
-      allow create: if isValidId(uid) && incoming().uid == uid
+      allow create: if isValidId(uid)
+        && incoming().uid == uid
         && incoming().keys().hasAll(['uid', 'username', 'name', 'createdAt'])
         && incoming().keys().hasOnly([
           'uid', 'username', 'name', 'bio', 'about', 'photo',
@@ -185,26 +182,31 @@ service cloud.firestore {
         && isValidUserFields(incoming())
         && incoming().createdAt == request.time;
 
-      allow update: if isValidId(uid) && incoming().uid == uid
+      allow update: if isValidId(uid)
+        && incoming().uid == uid
         && isValidUserFields(incoming())
         && incoming().uid == existing().uid
-        && incoming().username == existing().username;
+        && incoming().username == existing().username
+        && incoming().createdAt == existing().createdAt;
 
       allow delete: if false;
 
-      // Owner-only persistent user settings
+      // Persistent user settings
       match /settings/{docId} {
         allow get: if isValidId(uid) && isValidId(docId);
         allow list: if false;
         allow create, update: if isValidId(uid) && docId == 'prefs'
+          && (request.auth == null || uid == request.auth.uid)
           && isValidSettings(incoming());
         allow delete: if false;
       }
 
       // Persistent starred messages
       match /starred/{starId} {
-        allow get, list: if isValidId(uid);
+        allow get: if isValidId(uid) && isValidId(starId);
+        allow list: if request.auth == null || uid == request.auth.uid;
         allow create: if isValidId(uid) && isValidId(starId)
+          && (request.auth == null || uid == request.auth.uid)
           && incoming().keys().hasAll(['msgId', 'roomId', 'roomName', 'senderName', 'text', 'time', 'createdAt'])
           && incoming().keys().hasOnly(['msgId', 'roomId', 'roomName', 'senderName', 'text', 'time', 'createdAt'])
           && incoming().msgId is string && incoming().msgId.size() <= 128
@@ -215,7 +217,8 @@ service cloud.firestore {
           && incoming().time is string && incoming().time.size() <= 20
           && incoming().createdAt == request.time;
         allow update: if false;
-        allow delete: if isValidId(uid) && isValidId(starId);
+        allow delete: if isValidId(uid) && isValidId(starId)
+          && (request.auth == null || uid == request.auth.uid);
       }
     }
 
@@ -226,27 +229,36 @@ service cloud.firestore {
       allow get: if isValidId(uid);
       allow list: if false;
       allow create, update: if isValidId(uid)
+        && (request.auth == null || uid == request.auth.uid)
         && incoming().keys().hasAll(['dataUrl', 'updatedAt'])
         && incoming().keys().hasOnly(['dataUrl', 'updatedAt'])
         && incoming().dataUrl is string
         && incoming().dataUrl.size() <= 150000
         && incoming().dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(uid);
+      allow delete: if isValidId(uid) && (request.auth == null || uid == request.auth.uid);
     }
 
     // -------------------------------------------------------------------------
     // Friend Requests (Instagram-style, id = {from}_{to})
+    // NOTE: list must NOT reference docId wildcard isValidId(reqId) or Firestore rejects queries.
     // -------------------------------------------------------------------------
     match /requests/{reqId} {
-      allow get, list: if true;
+      allow get: if isValidId(reqId);
+      allow list: if true;
       allow create: if isValidId(reqId)
         && incoming().keys().hasAll(['from', 'to', 'createdAt'])
-        && incoming().keys().hasOnly(['from', 'to', 'createdAt'])
+        && incoming().keys().hasOnly([
+          'from', 'to', 'fromName', 'fromUsername', 'toName', 'toUsername', 'createdAt'
+        ])
         && isValidId(incoming().from)
         && isValidId(incoming().to)
         && incoming().from != incoming().to
         && reqId == incoming().from + '_' + incoming().to
+        && (!('fromName' in incoming()) || (incoming().fromName is string && incoming().fromName.size() <= 60))
+        && (!('fromUsername' in incoming()) || (incoming().fromUsername is string && incoming().fromUsername.size() <= 24))
+        && (!('toName' in incoming()) || (incoming().toName is string && incoming().toName.size() <= 60))
+        && (!('toUsername' in incoming()) || (incoming().toUsername is string && incoming().toUsername.size() <= 24))
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isValidId(reqId);
@@ -256,11 +268,14 @@ service cloud.firestore {
     // Friendships (id = sorted pairId)
     // -------------------------------------------------------------------------
     match /friendships/{fid} {
-      allow get, list: if true;
+      allow get: if isValidId(fid);
+      allow list: if true;
       allow create: if isValidId(fid)
         && incoming().keys().hasAll(['members', 'createdAt'])
         && incoming().keys().hasOnly(['members', 'createdAt'])
         && incoming().members is list && incoming().members.size() == 2
+        && isValidId(incoming().members[0])
+        && isValidId(incoming().members[1])
         && fid == pairIdFromList(incoming().members)
         && incoming().createdAt == request.time;
       allow update: if false;
@@ -271,22 +286,35 @@ service cloud.firestore {
     // Chats (Direct & Group chats)
     // -------------------------------------------------------------------------
     match /chats/{chatId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(chatId)
+      allow get: if isValidId(chatId);
+      allow list: if true;
+      allow create: if isValidId(chatId)
         && incoming().keys().hasAll([
           'type', 'members', 'createdBy', 'createdAt', 'lastAt',
           'lastMessage', 'lastSender', 'lastRead', 'lastDelivered', 'typing', 'recording', 'unreadCount'
         ])
-        && incoming().members is list;
+        && incoming().type in ['direct', 'group']
+        && incoming().members is list && incoming().members.size() >= 2 && incoming().members.size() <= 100
+        && incoming().createdAt == request.time
+        && incoming().lastAt == request.time;
+      allow update: if isValidId(chatId)
+        && incoming().type == existing().type
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().members is list && incoming().members.size() >= 1 && incoming().members.size() <= 100;
       allow delete: if false;
 
       match /messages/{msgId} {
-        allow get, list: if isValidId(chatId);
+        allow get: if isValidId(chatId) && isValidId(msgId);
+        allow list: if true;
         allow create: if isValidId(chatId) && isValidId(msgId)
           && incoming().keys().hasAll(['senderId', 'type', 'text', 'createdAt'])
           && isValidMessageShape(incoming())
           && incoming().createdAt == request.time;
-        allow update: if isValidId(chatId) && isValidId(msgId);
+        allow update: if isValidId(chatId) && isValidId(msgId)
+          && isValidMessageShape(incoming())
+          && incoming().senderId == existing().senderId
+          && incoming().createdAt == existing().createdAt;
         allow delete: if false;
       }
     }
@@ -295,7 +323,8 @@ service cloud.firestore {
     // Calls (Audio & Video Signaling + Call History)
     // -------------------------------------------------------------------------
     match /calls/{callId} {
-      allow get, list: if isValidId(callId);
+      allow get: if isValidId(callId);
+      allow list: if true;
       allow create: if isValidId(callId)
         && incoming().keys().hasAll([
           'callerUid', 'calleeUid', 'memberUids', 'chatId', 'chatType',
@@ -303,7 +332,10 @@ service cloud.firestore {
         ])
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isValidId(callId);
+      allow update: if isValidId(callId)
+        && incoming().callerUid == existing().callerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
       allow delete: if isValidId(callId);
     }
 
@@ -311,7 +343,8 @@ service cloud.firestore {
     // Status 2.0 (24-Hour Stories)
     // -------------------------------------------------------------------------
     match /statuses/{statusId} {
-      allow get, list: if isValidId(statusId);
+      allow get: if isValidId(statusId);
+      allow list: if true;
       allow create: if isValidId(statusId)
         && incoming().keys().hasAll(['uid', 'username', 'name', 'type', 'createdAt', 'expiresAt'])
         && incoming().createdAt == request.time
@@ -320,7 +353,8 @@ service cloud.firestore {
       allow delete: if isValidId(statusId);
 
       match /viewers/{viewerUid} {
-        allow get, list: if isValidId(statusId);
+        allow get: if isValidId(statusId) && isValidId(viewerUid);
+        allow list: if true;
         allow create, update: if isValidId(statusId) && isValidId(viewerUid)
           && incoming().keys().hasAll(['uid', 'username', 'name', 'viewedAt'])
           && incoming().viewedAt == request.time;
@@ -332,25 +366,31 @@ service cloud.firestore {
     // Campus Feed Posts, Likes & Comments
     // -------------------------------------------------------------------------
     match /posts/{postId} {
-      allow get, list: if true;
+      allow get: if isValidId(postId);
+      allow list: if true;
       allow create: if isValidId(postId)
         && incoming().keys().hasAll(['uid', 'username', 'name', 'text', 'likeCount', 'createdAt'])
         && incoming().text is string && incoming().text.size() <= 2000
         && incoming().createdAt == request.time;
-      allow update: if isValidId(postId);
+      allow update: if isValidId(postId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(postId);
 
       match /likes/{uid} {
-        allow get, list, create, update, delete: if true;
+        allow get, list: if true;
+        allow create, update: if isValidId(postId) && isValidId(uid);
+        allow delete: if isValidId(postId) && isValidId(uid);
       }
 
       match /comments/{commentId} {
         allow get, list: if true;
-        allow create: if isValidId(commentId)
+        allow create: if isValidId(postId) && isValidId(commentId)
           && incoming().keys().hasAll(['uid', 'username', 'text', 'createdAt'])
           && incoming().text is string && incoming().text.size() <= 500
           && incoming().createdAt == request.time;
-        allow update, delete: if true;
+        allow update: if false;
+        allow delete: if isValidId(postId) && isValidId(commentId);
       }
     }
 
@@ -358,10 +398,15 @@ service cloud.firestore {
     // Communities (permanent)
     // -------------------------------------------------------------------------
     match /communities/{communityId} {
-      allow get, list: if isValidId(communityId);
-      allow create, update: if isValidId(communityId)
+      allow get: if isValidId(communityId);
+      allow list: if true;
+      allow create: if isValidId(communityId)
         && isValidCommunity(incoming())
         && incoming().createdAt == request.time;
+      allow update: if isValidId(communityId)
+        && isValidCommunity(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt;
       allow delete: if false;
     }
 
@@ -369,10 +414,15 @@ service cloud.firestore {
     // Events (permanent)
     // -------------------------------------------------------------------------
     match /events/{eventId} {
-      allow get, list: if isValidId(eventId);
-      allow create, update: if isValidId(eventId)
+      allow get: if isValidId(eventId);
+      allow list: if true;
+      allow create: if isValidId(eventId)
         && isValidEvent(incoming())
         && incoming().createdAt == request.time;
+      allow update: if isValidId(eventId)
+        && isValidEvent(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(eventId);
     }
 
@@ -380,10 +430,15 @@ service cloud.firestore {
     // Broadcast Lists (permanent)
     // -------------------------------------------------------------------------
     match /broadcasts/{broadcastId} {
-      allow get, list: if isValidId(broadcastId);
-      allow create, update: if isValidId(broadcastId)
+      allow get: if isValidId(broadcastId);
+      allow list: if true;
+      allow create: if isValidId(broadcastId)
         && isValidBroadcast(incoming())
         && incoming().createdAt == request.time;
+      allow update: if isValidId(broadcastId)
+        && isValidBroadcast(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(broadcastId);
     }
 
@@ -391,10 +446,15 @@ service cloud.firestore {
     // Scheduled Calls (participant-only, permanent)
     // -------------------------------------------------------------------------
     match /scheduled_calls/{schedId} {
-      allow get, list: if isValidId(schedId);
-      allow create, update: if isValidId(schedId)
+      allow get: if isValidId(schedId);
+      allow list: if true;
+      allow create: if isValidId(schedId)
         && isValidScheduledCall(incoming())
         && incoming().createdAt == request.time;
+      allow update: if isValidId(schedId)
+        && isValidScheduledCall(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(schedId);
     }
   }

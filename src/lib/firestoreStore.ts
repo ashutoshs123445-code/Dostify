@@ -203,19 +203,57 @@ export async function createOrUpdateUserProfile(params: {
 
   if (params.isNew) {
     const unameRef = doc(db, 'usernames', cleanUsername);
+    const userRef = doc(db, 'users', params.uid);
     let existsSnap;
+    let existingUserSnap;
     try {
-      existsSnap = await getDoc(unameRef);
+      [existsSnap, existingUserSnap] = await Promise.all([getDoc(unameRef), getDoc(userRef)]);
     } catch (err) {
       handleFirestoreError(err, OperationType.GET, `usernames/${cleanUsername}`);
     }
-    if (existsSnap.exists()) {
+
+    if (existsSnap.exists() && String(existsSnap.data()?.uid || '') !== params.uid) {
       throw new Error(`@${cleanUsername} is already taken. Try another ID.`);
     }
 
+    if (existingUserSnap.exists()) {
+      try {
+        await updateDoc(userRef, {
+          name: cleanName,
+          about: cleanAbout,
+          bio: cleanAbout,
+          ...(safePhoto ? { photo: safePhoto } : {}),
+          online: true,
+          lastSeen: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${params.uid}`);
+      }
+      const existingData = existingUserSnap.data() as Record<string, unknown>;
+      const recoveredUsername = String(existingData.username || cleanUsername);
+      const recovered: AuthUser = {
+        id: params.uid,
+        email: params.email,
+        name: cleanName,
+        username: recoveredUsername,
+        about: cleanAbout,
+        photoUrl: safePhoto || (typeof existingData.photo === 'string' && existingData.photo.startsWith('https://') ? existingData.photo : undefined),
+        avatarHue: hueFromId(params.uid),
+        online: true,
+        lastSeen: Date.now(),
+      };
+      userProfileCache.set(params.uid, {
+        user: { ...recovered, online: true, lastSeen: Date.now() },
+        at: Date.now(),
+      });
+      return recovered;
+    }
+
     const batch = writeBatch(db);
-    batch.set(unameRef, { uid: params.uid, createdAt: serverTimestamp() });
-    batch.set(doc(db, 'users', params.uid), {
+    if (!existsSnap.exists()) {
+      batch.set(unameRef, { uid: params.uid, createdAt: serverTimestamp() });
+    }
+    batch.set(userRef, {
       uid: params.uid,
       username: cleanUsername,
       name: cleanName,
@@ -238,6 +276,7 @@ export async function createOrUpdateUserProfile(params: {
       name: cleanName,
       username: cleanUsername,
       about: cleanAbout,
+      photoUrl: safePhoto || undefined,
       avatarHue: hueFromId(params.uid),
       online: true,
       lastSeen: Date.now(),
@@ -291,40 +330,106 @@ export async function setPresenceOnline(uid: string, online: boolean): Promise<v
 /* ============================================================================
  * Instagram-style EXACT User ID Lookup (NO listing, NO suggestions!)
  * ========================================================================== */
-export async function lookupExactUserByUsername(
+export interface ExactUserLookupResult {
+  status: 'found' | 'self' | 'not_found' | 'invalid';
+  user: DirectoryUser | null;
+}
+
+export async function lookupExactUserResult(
   rawInput: string,
   myUid: string,
-): Promise<DirectoryUser | null> {
+): Promise<ExactUserLookupResult> {
   const uname = rawInput.trim().toLowerCase().replace(/^@/, '');
-  if (!USERNAME_RE.test(uname)) return null;
+  if (!USERNAME_RE.test(uname)) return { status: 'invalid', user: null };
   const path = `usernames/${uname}`;
   try {
     const unameSnap = await getDoc(doc(db, 'usernames', uname));
-    if (!unameSnap.exists()) return null;
+    if (!unameSnap.exists()) return { status: 'not_found', user: null };
     const uid = String(unameSnap.data().uid || '');
-    if (!uid || uid === myUid) return null;
-    return await fetchUserById(uid, true);
+    if (!uid) return { status: 'not_found', user: null };
+    if (uid === myUid) return { status: 'self', user: null };
+    const user = await fetchUserById(uid, true);
+    if (!user) return { status: 'not_found', user: null };
+    return { status: 'found', user };
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, path);
   }
 }
 
-export async function sendFriendRequest(fromUid: string, toUid: string): Promise<void> {
-  if (!fromUid || !toUid || fromUid === toUid) return;
+export async function lookupExactUserByUsername(
+  rawInput: string,
+  myUid: string,
+): Promise<DirectoryUser | null> {
+  const res = await lookupExactUserResult(rawInput, myUid);
+  return res.status === 'found' ? res.user : null;
+}
+
+export interface FriendRequestMeta {
+  fromName?: string;
+  fromUsername?: string;
+  toName?: string;
+  toUsername?: string;
+}
+
+export type SendFriendRequestResult = 'sent' | 'accepted' | 'already_friends';
+
+function buildFallbackUser(uid: string, name?: string, username?: string): DirectoryUser {
+  const cleanName = (name || '').trim();
+  const cleanUsername = (username || '').trim();
+  return {
+    id: uid,
+    name: cleanName || (cleanUsername ? `@${cleanUsername}` : 'Dostify User'),
+    username: cleanUsername || uid.slice(0, 8),
+    about: '',
+    avatarHue: hueFromId(uid),
+    online: false,
+    lastSeen: 0,
+  };
+}
+
+export async function sendFriendRequest(
+  fromUid: string,
+  toUid: string,
+  meta?: FriendRequestMeta,
+): Promise<SendFriendRequestResult> {
+  if (!fromUid || !toUid) throw new Error('Missing user ID.');
+  if (fromUid === toUid) throw new Error('You cannot send a request to yourself.');
+
+  const fid = pairId(fromUid, toUid);
+  const reverseReqId = `${toUid}_${fromUid}`;
   const reqId = `${fromUid}_${toUid}`;
   const path = `requests/${reqId}`;
+
   try {
-    await setDoc(doc(db, 'requests', reqId), {
+    const [frSnap, reverseSnap] = await Promise.all([
+      getDoc(doc(db, 'friendships', fid)),
+      getDoc(doc(db, 'requests', reverseReqId)),
+    ]);
+    if (frSnap.exists()) return 'already_friends';
+    if (reverseSnap.exists()) {
+      await acceptFriendRequest(fromUid, toUid);
+      return 'accepted';
+    }
+
+    const payload: Record<string, unknown> = {
       from: fromUid,
       to: toUid,
       createdAt: serverTimestamp(),
-    });
+    };
+    if (meta?.fromName) payload.fromName = meta.fromName.trim().slice(0, 60);
+    if (meta?.fromUsername) payload.fromUsername = meta.fromUsername.trim().toLowerCase().replace(/^@/, '').slice(0, 24);
+    if (meta?.toName) payload.toName = meta.toName.trim().slice(0, 60);
+    if (meta?.toUsername) payload.toUsername = meta.toUsername.trim().toLowerCase().replace(/^@/, '').slice(0, 24);
+
+    await setDoc(doc(db, 'requests', reqId), payload);
+    return 'sent';
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
 }
 
 export async function cancelFriendRequest(fromUid: string, toUid: string): Promise<void> {
+  if (!fromUid || !toUid) return;
   const reqId = `${fromUid}_${toUid}`;
   const path = `requests/${reqId}`;
   try {
@@ -335,14 +440,17 @@ export async function cancelFriendRequest(fromUid: string, toUid: string): Promi
 }
 
 export async function acceptFriendRequest(myUid: string, fromUid: string): Promise<void> {
+  if (!myUid || !fromUid || myUid === fromUid) return;
   const fid = pairId(myUid, fromUid);
   const reqId = `${fromUid}_${myUid}`;
+  const reverseReqId = `${myUid}_${fromUid}`;
   const batch = writeBatch(db);
   batch.set(doc(db, 'friendships', fid), {
     members: [myUid, fromUid],
     createdAt: serverTimestamp(),
   });
   batch.delete(doc(db, 'requests', reqId));
+  batch.delete(doc(db, 'requests', reverseReqId));
   try {
     await batch.commit();
   } catch (err) {
@@ -351,6 +459,7 @@ export async function acceptFriendRequest(myUid: string, fromUid: string): Promi
 }
 
 export async function declineFriendRequest(myUid: string, fromUid: string): Promise<void> {
+  if (!myUid || !fromUid) return;
   const reqId = `${fromUid}_${myUid}`;
   try {
     await deleteDoc(doc(db, 'requests', reqId));
@@ -360,6 +469,7 @@ export async function declineFriendRequest(myUid: string, fromUid: string): Prom
 }
 
 export async function removeFriendship(myUid: string, otherUid: string): Promise<void> {
+  if (!myUid || !otherUid) return;
   const fid = pairId(myUid, otherUid);
   try {
     await deleteDoc(doc(db, 'friendships', fid));
@@ -371,6 +481,7 @@ export async function removeFriendship(myUid: string, otherUid: string): Promise
 export function subscribeIncomingRequests(
   myUid: string,
   cb: (items: FriendRequestEntry[]) => void,
+  onError?: (err: unknown) => void,
 ): Unsubscribe {
   const q = query(collection(db, 'requests'), where('to', '==', myUid), limit(50));
   return onSnapshot(
@@ -378,9 +489,14 @@ export function subscribeIncomingRequests(
     (snap) => {
       void Promise.all(
         snap.docs.map(async (d) => {
-          const data = d.data() as { from: string; to: string; createdAt?: unknown };
-          const user = await fetchUserById(data.from);
-          if (!user) return null;
+          const data = d.data() as {
+            from: string;
+            to: string;
+            fromName?: string;
+            fromUsername?: string;
+            createdAt?: unknown;
+          };
+          const user = (await fetchUserById(data.from)) || buildFallbackUser(data.from, data.fromName, data.fromUsername);
           return {
             id: d.id,
             from: data.from,
@@ -389,10 +505,14 @@ export function subscribeIncomingRequests(
             createdAt: toMillis(data.createdAt),
           };
         }),
-      ).then((rows) => cb(rows.filter((x): x is FriendRequestEntry => x !== null)));
+      ).then((rows) => {
+        rows.sort((a, b) => b.createdAt - a.createdAt);
+        cb(rows);
+      });
     },
     (err) => {
       console.error('subscribeIncomingRequests error:', err);
+      onError?.(err);
       cb([]);
     },
   );
@@ -401,6 +521,7 @@ export function subscribeIncomingRequests(
 export function subscribeOutgoingRequests(
   myUid: string,
   cb: (items: FriendRequestEntry[]) => void,
+  onError?: (err: unknown) => void,
 ): Unsubscribe {
   const q = query(collection(db, 'requests'), where('from', '==', myUid), limit(50));
   return onSnapshot(
@@ -408,9 +529,14 @@ export function subscribeOutgoingRequests(
     (snap) => {
       void Promise.all(
         snap.docs.map(async (d) => {
-          const data = d.data() as { from: string; to: string; createdAt?: unknown };
-          const user = await fetchUserById(data.to);
-          if (!user) return null;
+          const data = d.data() as {
+            from: string;
+            to: string;
+            toName?: string;
+            toUsername?: string;
+            createdAt?: unknown;
+          };
+          const user = (await fetchUserById(data.to)) || buildFallbackUser(data.to, data.toName, data.toUsername);
           return {
             id: d.id,
             from: data.from,
@@ -419,10 +545,14 @@ export function subscribeOutgoingRequests(
             createdAt: toMillis(data.createdAt),
           };
         }),
-      ).then((rows) => cb(rows.filter((x): x is FriendRequestEntry => x !== null)));
+      ).then((rows) => {
+        rows.sort((a, b) => b.createdAt - a.createdAt);
+        cb(rows);
+      });
     },
     (err) => {
       console.error('subscribeOutgoingRequests error:', err);
+      onError?.(err);
       cb([]);
     },
   );
@@ -431,6 +561,7 @@ export function subscribeOutgoingRequests(
 export function subscribeFriends(
   myUid: string,
   cb: (friends: DirectoryUser[]) => void,
+  onError?: (err: unknown) => void,
 ): Unsubscribe {
   const q = query(collection(db, 'friendships'), where('members', 'array-contains', myUid), limit(100));
   return onSnapshot(
@@ -441,12 +572,13 @@ export function subscribeFriends(
           const members = (d.data().members || []) as string[];
           const otherUid = members.find((m) => m !== myUid);
           if (!otherUid) return null;
-          return fetchUserById(otherUid);
+          return (await fetchUserById(otherUid)) || buildFallbackUser(otherUid);
         }),
       ).then((rows) => cb(rows.filter((x): x is DirectoryUser => x !== null)));
     },
     (err) => {
       console.error('subscribeFriends error:', err);
+      onError?.(err);
       cb([]);
     },
   );
@@ -529,25 +661,23 @@ export function subscribeChats(
   myUid: string,
   cb: (chats: ChatThread[]) => void,
 ): Unsubscribe {
-  const q = query(
-    collection(db, 'chats'),
-    where('members', 'array-contains', myUid),
-    orderBy('lastAt', 'desc'),
-    limit(50),
-  );
-  return onSnapshot(
-    q,
-    (snap) => {
-      void Promise.all(
-        snap.docs.map(async (d) => {
-          const data = d.data() as Record<string, unknown>;
-          const members = (data.members || []) as string[];
-          const unreadMap = (data.unreadCount || {}) as Record<string, number>;
-          const type = data.type === 'group' ? 'group' : 'direct';
-          if (type === 'direct') {
-            const otherUid = members.find((m) => m !== myUid) || myUid;
-            const other = await fetchUserById(otherUid);
-            return {
+  let stopped = false;
+  let fallbackUnsub: Unsubscribe | null = null;
+
+  const mapChatDocs = async (docs: Array<{ id: string; data: () => Record<string, unknown> }>) => {
+    const mapped = await Promise.all(
+      docs.map(async (d) => {
+        const data = d.data();
+        const members = (data.members || []) as string[];
+        const unreadMap = (data.unreadCount || {}) as Record<string, number>;
+        const lastAtMs = toMillis(data.lastAt);
+        const type = data.type === 'group' ? 'group' : 'direct';
+        if (type === 'direct') {
+          const otherUid = members.find((m) => m !== myUid) || myUid;
+          const other = await fetchUserById(otherUid);
+          return {
+            sortAt: lastAtMs,
+            thread: {
               id: d.id,
               type: 'direct' as const,
               name: other?.name || other?.username || 'Dostify User',
@@ -559,12 +689,15 @@ export function subscribeChats(
               members,
               unread: Number(unreadMap[myUid] || 0),
               lastMessage: String(data.lastMessage || ''),
-              lastTime: formatClock(toMillis(data.lastAt)),
+              lastTime: formatClock(lastAtMs),
               hue: other?.avatarHue ?? hueFromId(otherUid),
               messages: [],
-            };
-          }
-          return {
+            },
+          };
+        }
+        return {
+          sortAt: lastAtMs,
+          thread: {
             id: d.id,
             type: 'group' as const,
             name: String(data.name || 'Group'),
@@ -572,18 +705,50 @@ export function subscribeChats(
             memberCount: members.length,
             unread: Number(unreadMap[myUid] || 0),
             lastMessage: String(data.lastMessage || ''),
-            lastTime: formatClock(toMillis(data.lastAt)),
+            lastTime: formatClock(lastAtMs),
             hue: hueFromId(d.id),
             messages: [],
-          };
-        }),
-      ).then(cb);
+          },
+        };
+      }),
+    );
+    mapped.sort((a, b) => b.sortAt - a.sortAt);
+    if (!stopped) cb(mapped.map((m) => m.thread));
+  };
+
+  const q = query(
+    collection(db, 'chats'),
+    where('members', 'array-contains', myUid),
+    orderBy('lastAt', 'desc'),
+    limit(50),
+  );
+  const primaryUnsub = onSnapshot(
+    q,
+    (snap) => {
+      void mapChatDocs(snap.docs.map((d) => ({ id: d.id, data: () => d.data() as Record<string, unknown> })));
     },
     (err) => {
-      console.error('subscribeChats error:', err);
-      cb([]);
+      console.warn('subscribeChats primary query failed, falling back to unordered query:', err);
+      if (stopped || fallbackUnsub) return;
+      const fq = query(collection(db, 'chats'), where('members', 'array-contains', myUid), limit(50));
+      fallbackUnsub = onSnapshot(
+        fq,
+        (fsnap) => {
+          void mapChatDocs(fsnap.docs.map((d) => ({ id: d.id, data: () => d.data() as Record<string, unknown> })));
+        },
+        (ferr) => {
+          console.error('subscribeChats fallback error:', ferr);
+          if (!stopped) cb([]);
+        },
+      );
     },
   );
+
+  return () => {
+    stopped = true;
+    primaryUnsub();
+    fallbackUnsub?.();
+  };
 }
 
 export function subscribeChatMessages(
@@ -788,36 +953,59 @@ export async function logCallToFirestore(params: {
 }
 
 export function subscribeCalls(myUid: string, cb: (logs: CallLogEntry[]) => void): Unsubscribe {
+  let stopped = false;
+  let fallbackUnsub: Unsubscribe | null = null;
+
+  const mapCallDocs = (docs: Array<{ id: string; data: () => Record<string, unknown> }>) => {
+    const logs: CallLogEntry[] = docs.map((d) => {
+      const c = d.data();
+      const isCaller = c.callerUid === myUid;
+      const direction: CallLogEntry['direction'] =
+        c.status === 'missed' || c.status === 'rejected' ? 'missed' : isCaller ? 'out' : 'in';
+      const ms = toMillis(c.createdAt);
+      return {
+        id: d.id,
+        roomId: String(c.chatId || ''),
+        peerName: isCaller ? String(c.calleeName || 'Dostify User') : String(c.callerName || 'Dostify User'),
+        kind: c.kind === 'video' ? 'video' : 'audio',
+        direction,
+        durationSec: Number(c.duration || 0),
+        time: formatClock(ms),
+        createdAt: ms,
+      };
+    });
+    logs.sort((a, b) => b.createdAt - a.createdAt);
+    if (!stopped) cb(logs);
+  };
+
   const q = query(
     collection(db, 'calls'),
     where('memberUids', 'array-contains', myUid),
     orderBy('createdAt', 'desc'),
     limit(50),
   );
-  return onSnapshot(
+  const primaryUnsub = onSnapshot(
     q,
-    (snap) => {
-      const logs: CallLogEntry[] = snap.docs.map((d) => {
-        const c = d.data() as Record<string, unknown>;
-        const isCaller = c.callerUid === myUid;
-        const direction: CallLogEntry['direction'] =
-          c.status === 'missed' || c.status === 'rejected' ? 'missed' : isCaller ? 'out' : 'in';
-        const ms = toMillis(c.createdAt);
-        return {
-          id: d.id,
-          roomId: String(c.chatId || ''),
-          peerName: isCaller ? String(c.calleeName || 'Dostify User') : String(c.callerName || 'Dostify User'),
-          kind: c.kind === 'video' ? 'video' : 'audio',
-          direction,
-          durationSec: Number(c.duration || 0),
-          time: formatClock(ms),
-          createdAt: ms,
-        };
-      });
-      cb(logs);
+    (snap) => mapCallDocs(snap.docs.map((d) => ({ id: d.id, data: () => d.data() as Record<string, unknown> }))),
+    (err) => {
+      console.warn('subscribeCalls primary query failed, falling back to unordered query:', err);
+      if (stopped || fallbackUnsub) return;
+      const fq = query(collection(db, 'calls'), where('memberUids', 'array-contains', myUid), limit(50));
+      fallbackUnsub = onSnapshot(
+        fq,
+        (fsnap) => mapCallDocs(fsnap.docs.map((d) => ({ id: d.id, data: () => d.data() as Record<string, unknown> }))),
+        () => {
+          if (!stopped) cb([]);
+        },
+      );
     },
-    () => cb([]),
   );
+
+  return () => {
+    stopped = true;
+    primaryUnsub();
+    fallbackUnsub?.();
+  };
 }
 
 export async function postStatusToFirestore(user: AuthUser, text: string, bg: string): Promise<void> {
