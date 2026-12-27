@@ -16,7 +16,7 @@ import {
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithCustomToken,
-  signInWithPopup,
+  signInWithGoogleSecure,
   signOut,
   testConnection,
 } from './lib/firebase';
@@ -632,7 +632,7 @@ export default function App() {
     setAuthError('');
     setGoogleBusy(true);
     try {
-      await signInWithPopup(auth, new GoogleAuthProvider());
+      await signInWithGoogleSecure();
     } catch (err) {
       setAuthError(friendlyFirebaseError(err));
     } finally {

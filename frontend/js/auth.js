@@ -5,7 +5,7 @@
 import {
   html, useState, useEffect, useRef,
   auth, db, doc, getDoc, writeBatch, serverTimestamp,
-  signInWithPopup, GoogleAuthProvider, signInWithCustomToken, signOut,
+  signInWithPopup, GoogleAuthProvider, signInWithCustomToken, signOut, signInWithGoogleSecure,
   apiFetch, toast, errText, primeUserCache, Icon,
 } from './config.js';
 
@@ -126,7 +126,7 @@ export function AuthScreen({ theme, onToggleTheme }) {
   const googleSignIn = async () => {
     setGoogleBusy(true);
     try {
-      await signInWithPopup(auth, new GoogleAuthProvider());
+      await signInWithGoogleSecure();
     } catch (e) {
       toast(errText(e), true);
     }

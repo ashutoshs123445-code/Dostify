@@ -6,7 +6,8 @@ import { html, render, useState, useEffect, useRef, useMemo, useCallback }
 import { initializeApp }
   from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {
-  getAuth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider,
+  getAuth, initializeAuth, browserLocalPersistence, indexedDBLocalPersistence, inMemoryPersistence, setPersistence,
+  onAuthStateChanged, signInWithPopup, GoogleAuthProvider,
   signInWithCustomToken, signOut,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {
@@ -57,7 +58,38 @@ export const FCM_VAPID_KEY = '';
 
 /* ---------- Initialize Firebase Once ---------- */
 export const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+
+let authInstance;
+try {
+  authInstance = initializeAuth(app, {
+    persistence: [browserLocalPersistence, indexedDBLocalPersistence, inMemoryPersistence],
+  });
+} catch {
+  authInstance = getAuth(app);
+}
+export const auth = authInstance;
+
+export async function signInWithGoogleSecure() {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    return await signInWithPopup(auth, provider);
+  } catch (err) {
+    const raw = String(err?.message || '');
+    const code = String(err?.code || '');
+    if (raw.includes('DB_TIMEOUT') || code === 'auth/internal-error') {
+      try {
+        await setPersistence(auth, browserLocalPersistence);
+        return await signInWithPopup(auth, provider);
+      } catch (retryErr) {
+        await setPersistence(auth, inMemoryPersistence).catch(() => {});
+        return await signInWithPopup(auth, provider);
+      }
+    }
+    throw err;
+  }
+}
+
 export const db = initializeFirestore(
   app,
   {
@@ -169,6 +201,10 @@ export function showDialog({ title, message = '', input = false, initialValue = 
 /* ---------- Error Mapping ---------- */
 export const errText = (e) => {
   const code = e?.code || '';
+  const msg = e?.message || '';
+  if (msg.includes('DB_TIMEOUT') || (code === 'auth/internal-error' && msg.includes('DB_TIMEOUT'))) {
+    return 'Browser local database timed out. Storage switched to fast mode — please tap Continue with Google once more.';
+  }
   const map = {
     'auth/popup-closed-by-user': 'Google sign-in was cancelled.',
     'auth/popup-blocked': 'Popup was blocked by your browser. Allow popups and try again.',
@@ -178,7 +214,7 @@ export const errText = (e) => {
     'permission-denied': 'Action blocked by Firestore Security Rules. Make sure the latest firestore.rules are published.',
     'failed-precondition': 'A Firestore index is being created or missing. Check the browser console link.',
   };
-  return map[code] || e?.message || 'Something went wrong.';
+  return map[code] || msg || 'Something went wrong.';
 };
 
 /* ---------- Authenticated Backend Fetch Helper ---------- */

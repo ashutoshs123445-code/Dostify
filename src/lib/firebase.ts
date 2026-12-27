@@ -1,12 +1,18 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
+  initializeAuth,
+  browserLocalPersistence,
+  indexedDBLocalPersistence,
+  inMemoryPersistence,
+  setPersistence,
   GoogleAuthProvider,
   signInWithPopup,
   signInWithCustomToken,
   signOut,
   onAuthStateChanged,
   type User,
+  type UserCredential,
 } from 'firebase/auth';
 import {
   initializeFirestore,
@@ -24,7 +30,37 @@ export { firebaseConfig };
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-export const auth = getAuth(app);
+let authInstance: ReturnType<typeof getAuth>;
+try {
+  // Use browserLocalPersistence first to avoid Android / mobile IndexedDB lock contention & DB_TIMEOUT
+  authInstance = initializeAuth(app, {
+    persistence: [browserLocalPersistence, indexedDBLocalPersistence, inMemoryPersistence],
+  });
+} catch {
+  authInstance = getAuth(app);
+}
+export const auth = authInstance;
+
+export async function signInWithGoogleSecure(): Promise<UserCredential> {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    return await signInWithPopup(auth, provider);
+  } catch (err: unknown) {
+    const raw = String((err as { message?: string })?.message || '');
+    const code = String((err as { code?: string })?.code || '');
+    if (raw.includes('DB_TIMEOUT') || code === 'auth/internal-error') {
+      try {
+        await setPersistence(auth, browserLocalPersistence);
+        return await signInWithPopup(auth, provider);
+      } catch (retryErr: unknown) {
+        await setPersistence(auth, inMemoryPersistence).catch(() => {});
+        return await signInWithPopup(auth, provider);
+      }
+    }
+    throw err;
+  }
+}
 
 let firestoreInstance: Firestore;
 try {
@@ -117,7 +153,10 @@ export function friendlyFirebaseError(error: unknown): string {
     return 'Popup blocked by browser. Please allow popups and try again.';
   }
   if (code === 'auth/unauthorized-domain' || raw.includes('unauthorized-domain')) {
-    return 'Add this preview domain in Firebase Console → Authentication → Settings → Authorized domains.';
+    return 'Add this domain in Firebase Console → Authentication → Settings → Authorized domains.';
+  }
+  if (raw.includes('DB_TIMEOUT') || raw.includes('auth/internal-error')) {
+    return 'Browser local database timed out. Storage switched to fast mode — please tap Continue with Google once more.';
   }
   if (code === 'permission-denied' || raw.includes('permission-denied') || raw.includes('insufficient permissions')) {
     return 'Firestore permission denied. Please publish the latest firestore.rules in Firebase Console.';
