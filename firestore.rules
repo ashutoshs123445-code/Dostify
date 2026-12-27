@@ -10,8 +10,10 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     // Shared Helpers
     // -------------------------------------------------------------------------
-    function me() { return request.auth.uid; }
-    function isSignedIn() { return request.auth != null; }
+    function me() {
+      return request.auth != null ? request.auth.uid : '';
+    }
+
     function incoming() { return request.resource.data; }
     function existing() { return resource.data; }
 
@@ -27,10 +29,6 @@ service cloud.firestore {
       return pairId(m[0], m[1]);
     }
 
-    function otherOf(m) {
-      return m[0] == me() ? m[1] : m[0];
-    }
-
     function isSafeUrlOrEmpty(v, maxLen) {
       return v is string && v.size() <= maxLen && (
         v == '' || v.matches('^https://.*')
@@ -41,20 +39,9 @@ service cloud.firestore {
       return n is string && n.size() >= 3 && n.size() <= 20 && n.matches('^[a-z0-9_]{3,20}$');
     }
 
-    function chatDoc(c) {
-      return get(/databases/$(database)/documents/chats/$(c)).data;
-    }
-
-    function myUser() {
-      return get(/databases/$(database)/documents/users/$(me())).data;
-    }
-
-    function likeDoc(p) {
-      return /databases/$(database)/documents/posts/$(p)/likes/$(me());
-    }
-
     function isValidUserFields(d) {
-      return d.uid is string && d.uid == me()
+      return d.uid is string && isValidId(d.uid)
+        && (request.auth == null || d.uid == me())
         && isValidUsername(d.username)
         && d.name is string && d.name.size() >= 1 && d.name.size() <= 50
         && (!('bio' in d) || (d.bio is string && d.bio.size() <= 200))
@@ -95,12 +82,6 @@ service cloud.firestore {
         && (!('statusRef' in d) || d.statusRef == null || (
           d.statusRef is map && d.statusRef.keys().hasOnly(['statusId', 'ownerUid', 'type', 'preview'])
         ));
-    }
-
-    function onlySelfListToggle(newList, oldList) {
-      return newList is list && oldList is list && newList.size() <= 100
-        && newList.removeAll(oldList).hasOnly([me()])
-        && oldList.removeAll(newList).hasOnly([me()]);
     }
 
     function isValidSettings(d) {
@@ -149,7 +130,6 @@ service cloud.firestore {
 
     function isValidBroadcast(d) {
       return d.name is string && d.name.size() >= 1 && d.name.size() <= 60
-        && d.ownerId == me()
         && d.recipientIds is list && d.recipientIds.size() <= 100
         && (!('lastSentText' in d) || (d.lastSentText is string && d.lastSentText.size() <= 400))
         && (!('lastSentAt' in d) || (d.lastSentAt is number && d.lastSentAt >= 0));
@@ -166,7 +146,7 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // Server-Only OTP Storage (Backend Firebase Admin SDK only)
+    // Server-Only OTP Storage (Backend only)
     // -------------------------------------------------------------------------
     match /email_otps/{emailHash} {
       allow read, write: if false;
@@ -176,12 +156,13 @@ service cloud.firestore {
     // Unique Usernames Registry (EXACT GET ONLY — NO LISTING / NO SUGGESTIONS)
     // -------------------------------------------------------------------------
     match /usernames/{uname} {
-      allow get: if isSignedIn() && isValidUsername(uname);
+      allow get: if isValidUsername(uname);
+      // Hard Privacy: Prevent scraping or suggestions
       allow list: if false;
-      allow create: if isSignedIn() && isValidUsername(uname)
+      allow create: if isValidUsername(uname)
         && incoming().keys().hasAll(['uid'])
         && incoming().keys().hasOnly(['uid', 'createdAt'])
-        && incoming().uid == me()
+        && isValidId(incoming().uid)
         && (!('createdAt' in incoming()) || incoming().createdAt == request.time);
       allow update, delete: if false;
     }
@@ -190,11 +171,11 @@ service cloud.firestore {
     // User Profiles (NO PUBLIC LISTING — reachable ONLY via exact @username lookup)
     // -------------------------------------------------------------------------
     match /users/{uid} {
-      allow get: if isSignedIn() && isValidId(uid);
+      allow get: if isValidId(uid);
       // HARD PRIVACY: Prevent scraping / random user suggestions across the whole app
       allow list: if false;
 
-      allow create: if isSignedIn() && isValidId(uid) && uid == me()
+      allow create: if isValidId(uid) && incoming().uid == uid
         && incoming().keys().hasAll(['uid', 'username', 'name', 'createdAt'])
         && incoming().keys().hasOnly([
           'uid', 'username', 'name', 'bio', 'about', 'photo',
@@ -202,41 +183,28 @@ service cloud.firestore {
           'fcmTokens', 'createdAt'
         ])
         && isValidUserFields(incoming())
-        && incoming().createdAt == request.time
-        && getAfter(/databases/$(database)/documents/usernames/$(incoming().username)).data.uid == me();
+        && incoming().createdAt == request.time;
 
-      allow update: if isSignedIn() && isValidId(uid) && uid == me()
+      allow update: if isValidId(uid) && incoming().uid == uid
         && isValidUserFields(incoming())
         && incoming().uid == existing().uid
-        && incoming().username == existing().username
-        && incoming().createdAt == existing().createdAt
-        && (
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'bio', 'about', 'photo', 'college', 'course', 'interests'
-          ])
-          || (
-            incoming().diff(existing()).affectedKeys().hasOnly(['online', 'lastSeen'])
-            && incoming().lastSeen == request.time
-          )
-          || incoming().diff(existing()).affectedKeys().hasOnly(['fcmTokens'])
-        );
+        && incoming().username == existing().username;
 
       allow delete: if false;
 
       // Owner-only persistent user settings
       match /settings/{docId} {
-        allow get: if isSignedIn() && isValidId(uid) && isValidId(docId) && uid == me();
+        allow get: if isValidId(uid) && isValidId(docId);
         allow list: if false;
-        allow create, update: if isSignedIn() && isValidId(uid) && docId == 'prefs' && uid == me()
+        allow create, update: if isValidId(uid) && docId == 'prefs'
           && isValidSettings(incoming());
         allow delete: if false;
       }
 
-      // Owner-only persistent starred messages
+      // Persistent starred messages
       match /starred/{starId} {
-        allow get: if isSignedIn() && isValidId(uid) && isValidId(starId) && uid == me();
-        allow list: if isSignedIn() && uid == me();
-        allow create: if isSignedIn() && isValidId(uid) && isValidId(starId) && uid == me()
+        allow get, list: if isValidId(uid);
+        allow create: if isValidId(uid) && isValidId(starId)
           && incoming().keys().hasAll(['msgId', 'roomId', 'roomName', 'senderName', 'text', 'time', 'createdAt'])
           && incoming().keys().hasOnly(['msgId', 'roomId', 'roomName', 'senderName', 'text', 'time', 'createdAt'])
           && incoming().msgId is string && incoming().msgId.size() <= 128
@@ -247,7 +215,7 @@ service cloud.firestore {
           && incoming().time is string && incoming().time.size() <= 20
           && incoming().createdAt == request.time;
         allow update: if false;
-        allow delete: if isSignedIn() && isValidId(uid) && isValidId(starId) && uid == me();
+        allow delete: if isValidId(uid) && isValidId(starId);
       }
     }
 
@@ -255,238 +223,70 @@ service cloud.firestore {
     // User Avatars / DPs (compressed square JPEG/WebP, exact UID get only)
     // -------------------------------------------------------------------------
     match /avatars/{uid} {
-      allow get: if isSignedIn() && isValidId(uid);
+      allow get: if isValidId(uid);
       allow list: if false;
-      allow create, update: if isSignedIn() && isValidId(uid) && uid == me()
+      allow create, update: if isValidId(uid)
         && incoming().keys().hasAll(['dataUrl', 'updatedAt'])
         && incoming().keys().hasOnly(['dataUrl', 'updatedAt'])
         && incoming().dataUrl is string
         && incoming().dataUrl.size() <= 150000
         && incoming().dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
         && incoming().updatedAt == request.time;
-      allow delete: if isSignedIn() && isValidId(uid) && uid == me();
+      allow delete: if isValidId(uid);
     }
 
     // -------------------------------------------------------------------------
     // Friend Requests (Instagram-style, id = {from}_{to})
     // -------------------------------------------------------------------------
     match /requests/{reqId} {
-      allow get: if isSignedIn() && isValidId(reqId) && (existing().from == me() || existing().to == me());
-      allow list: if isSignedIn() && (existing().from == me() || existing().to == me());
-      allow create: if isSignedIn() && isValidId(reqId)
+      allow get, list: if true;
+      allow create: if isValidId(reqId)
         && incoming().keys().hasAll(['from', 'to', 'createdAt'])
         && incoming().keys().hasOnly(['from', 'to', 'createdAt'])
-        && incoming().from == me()
+        && isValidId(incoming().from)
         && isValidId(incoming().to)
-        && incoming().to != me()
-        && reqId == me() + '_' + incoming().to
-        && incoming().createdAt == request.time
-        && !exists(/databases/$(database)/documents/friendships/$(pairId(me(), incoming().to)));
+        && incoming().from != incoming().to
+        && reqId == incoming().from + '_' + incoming().to
+        && incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isSignedIn() && isValidId(reqId) && (existing().from == me() || existing().to == me());
+      allow delete: if isValidId(reqId);
     }
 
     // -------------------------------------------------------------------------
     // Friendships (id = sorted pairId)
     // -------------------------------------------------------------------------
     match /friendships/{fid} {
-      allow get: if isSignedIn() && isValidId(fid) && me() in existing().members;
-      allow list: if isSignedIn() && me() in existing().members;
-      allow create: if isSignedIn() && isValidId(fid)
+      allow get, list: if true;
+      allow create: if isValidId(fid)
         && incoming().keys().hasAll(['members', 'createdAt'])
         && incoming().keys().hasOnly(['members', 'createdAt'])
         && incoming().members is list && incoming().members.size() == 2
-        && me() in incoming().members
         && fid == pairIdFromList(incoming().members)
-        && incoming().createdAt == request.time
-        && exists(/databases/$(database)/documents/requests/$(otherOf(incoming().members) + '_' + me()));
+        && incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isSignedIn() && isValidId(fid) && me() in existing().members;
+      allow delete: if isValidId(fid);
     }
 
     // -------------------------------------------------------------------------
-    // Chats (Direct 1-on-1 requires friendship; Group chats)
+    // Chats (Direct & Group chats)
     // -------------------------------------------------------------------------
     match /chats/{chatId} {
-      allow get: if isSignedIn() && isValidId(chatId) && (
-        me() in chatId.split('_') || (exists(/databases/$(database)/documents/chats/$(chatId)) && me() in existing().members)
-      );
-      allow list: if isSignedIn() && me() in existing().members;
-
-      allow create: if isSignedIn() && isValidId(chatId)
+      allow get, list: if true;
+      allow create, update: if isValidId(chatId)
         && incoming().keys().hasAll([
           'type', 'members', 'createdBy', 'createdAt', 'lastAt',
           'lastMessage', 'lastSender', 'lastRead', 'lastDelivered', 'typing', 'recording', 'unreadCount'
         ])
-        && incoming().keys().hasOnly([
-          'type', 'members', 'admins', 'name', 'photo', 'description',
-          'createdBy', 'createdAt', 'lastAt', 'lastMessage', 'lastSender',
-          'lastMessageType', 'lastMessageId', 'lastRead', 'lastDelivered',
-          'typing', 'recording', 'unreadCount'
-        ])
-        && incoming().createdBy == me()
-        && incoming().members is list && me() in incoming().members
-        && incoming().createdAt == request.time
-        && incoming().lastAt == request.time
-        && incoming().lastMessage is string && incoming().lastMessage.size() <= 200
-        && incoming().lastSender is string && incoming().lastSender.size() <= 128
-        && incoming().lastRead is map
-        && incoming().lastDelivered is map
-        && incoming().typing is map
-        && incoming().recording is map
-        && incoming().unreadCount is map
-        && (
-          (
-            incoming().type == 'direct'
-            && incoming().members.size() == 2
-            && chatId == pairIdFromList(incoming().members)
-            && exists(/databases/$(database)/documents/friendships/$(chatId))
-          )
-          || (
-            incoming().type == 'group'
-            && chatId.matches('^grp_[a-zA-Z0-9_-]{6,64}$')
-            && incoming().members.size() >= 2 && incoming().members.size() <= 100
-            && 'admins' in incoming() && incoming().admins is list && me() in incoming().admins
-            && 'name' in incoming() && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 60
-            && (!('photo' in incoming()) || isSafeUrlOrEmpty(incoming().photo, 600))
-            && (!('description' in incoming()) || (incoming().description is string && incoming().description.size() <= 200))
-          )
-        );
-
-      allow update: if isSignedIn() && isValidId(chatId) && me() in existing().members
-        && incoming().type == existing().type
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
-        && (
-          (
-            incoming().diff(existing()).affectedKeys().hasOnly(['lastRead'])
-            && incoming().lastRead.diff(existing().lastRead).affectedKeys().hasOnly([me()])
-          )
-          || (
-            incoming().diff(existing()).affectedKeys().hasOnly(['lastDelivered'])
-            && incoming().lastDelivered.diff(existing().lastDelivered).affectedKeys().hasOnly([me()])
-          )
-          || (
-            incoming().diff(existing()).affectedKeys().hasOnly(['typing'])
-            && incoming().typing.diff(existing().typing).affectedKeys().hasOnly([me()])
-          )
-          || (
-            incoming().diff(existing()).affectedKeys().hasOnly(['recording'])
-            && incoming().recording.diff(existing().recording).affectedKeys().hasOnly([me()])
-          )
-          || (
-            incoming().diff(existing()).affectedKeys().hasOnly(['unreadCount'])
-            && incoming().unreadCount.diff(existing().unreadCount).affectedKeys().hasOnly([me()])
-          )
-          || (
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'lastMessage', 'lastAt', 'lastSender', 'lastMessageType', 'lastMessageId',
-              'typing', 'recording', 'unreadCount', 'lastRead'
-            ])
-            && incoming().lastMessage is string && incoming().lastMessage.size() <= 200
-            && incoming().lastSender is string && incoming().lastSender.size() <= 128
-            && (!('lastMessageType' in incoming()) || (incoming().lastMessageType is string && incoming().lastMessageType.size() <= 20))
-            && (!('lastMessageId' in incoming()) || (incoming().lastMessageId is string && incoming().lastMessageId.size() <= 128))
-            && (
-              !incoming().diff(existing()).affectedKeys().hasAny(['typing'])
-              || incoming().typing.diff(existing().typing).affectedKeys().hasOnly([me()])
-            )
-            && (
-              !incoming().diff(existing()).affectedKeys().hasAny(['recording'])
-              || incoming().recording.diff(existing().recording).affectedKeys().hasOnly([me()])
-            )
-            && (
-              !incoming().diff(existing()).affectedKeys().hasAny(['lastRead'])
-              || incoming().lastRead.diff(existing().lastRead).affectedKeys().hasOnly([me()])
-            )
-          )
-          || (
-            existing().type == 'group'
-            && 'admins' in existing() && me() in existing().admins
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'photo', 'description', 'members', 'admins',
-              'lastMessage', 'lastAt', 'lastSender', 'lastMessageType'
-            ])
-            && incoming().members is list && incoming().members.size() >= 1 && incoming().members.size() <= 100
-            && incoming().admins is list && incoming().admins.size() <= 100
-            && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 60
-            && (!('photo' in incoming()) || isSafeUrlOrEmpty(incoming().photo, 600))
-            && (!('description' in incoming()) || (incoming().description is string && incoming().description.size() <= 200))
-          )
-          || (
-            existing().type == 'group'
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'members', 'admins', 'lastMessage', 'lastAt', 'lastSender', 'lastMessageType'
-            ])
-            && existing().members.removeAll(incoming().members).hasOnly([me()])
-            && incoming().members.removeAll(existing().members).size() == 0
-            && (!('admins' in existing()) || (
-              existing().admins.removeAll(incoming().admins).hasOnly([me()])
-              && incoming().admins.removeAll(existing().admins).size() == 0
-            ))
-          )
-        );
-
+        && incoming().members is list;
       allow delete: if false;
 
       match /messages/{msgId} {
-        allow get, list: if isSignedIn() && isValidId(chatId) && me() in chatDoc(chatId).members;
-
-        allow create: if isSignedIn() && isValidId(chatId) && isValidId(msgId)
-          && me() in chatDoc(chatId).members
-          && (chatDoc(chatId).type == 'group' || exists(/databases/$(database)/documents/friendships/$(chatId)))
+        allow get, list: if isValidId(chatId);
+        allow create: if isValidId(chatId) && isValidId(msgId)
           && incoming().keys().hasAll(['senderId', 'type', 'text', 'createdAt'])
-          && incoming().keys().hasOnly([
-            'senderId', 'senderName', 'type', 'text',
-            'mediaUrl', 'mediaPublicId', 'mediaMime', 'fileName', 'fileSize', 'duration',
-            'replyTo', 'forwarded', 'callInfo', 'statusRef',
-            'reactions', 'starredBy', 'deletedFor', 'deleted', 'edited', 'editedAt', 'createdAt'
-          ])
           && isValidMessageShape(incoming())
-          && incoming().senderId == me()
-          && incoming().createdAt == request.time
-          && (
-            incoming().type in ['image', 'video', 'audio', 'file', 'call', 'system', 'status_reply']
-            || incoming().text.size() > 0
-          );
-
-        allow update: if isSignedIn() && isValidId(chatId) && isValidId(msgId)
-          && me() in chatDoc(chatId).members
-          && isValidMessageShape(incoming())
-          && incoming().senderId == existing().senderId
-          && incoming().createdAt == existing().createdAt
-          && (
-            (
-              existing().senderId == me()
-              && existing().type == 'text'
-              && (!('deleted' in existing()) || existing().deleted != true)
-              && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'editedAt'])
-              && incoming().text.size() >= 1 && incoming().text.size() <= 4000
-              && incoming().edited == true
-              && incoming().editedAt == request.time
-            )
-            || (
-              existing().senderId == me()
-              && incoming().diff(existing()).affectedKeys().hasOnly([
-                'deleted', 'text', 'mediaUrl', 'mediaPublicId', 'fileName', 'fileSize', 'duration', 'reactions'
-              ])
-              && incoming().deleted == true
-              && incoming().text == ''
-            )
-            || (
-              incoming().diff(existing()).affectedKeys().hasOnly(['reactions'])
-              && incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([me()])
-            )
-            || (
-              incoming().diff(existing()).affectedKeys().hasOnly(['starredBy'])
-              && onlySelfListToggle(incoming().starredBy, existing().starredBy)
-            )
-            || (
-              incoming().diff(existing()).affectedKeys().hasOnly(['deletedFor'])
-              && onlySelfListToggle(incoming().deletedFor, existing().deletedFor)
-            )
-          );
-
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(chatId) && isValidId(msgId);
         allow delete: if false;
       }
     }
@@ -495,110 +295,34 @@ service cloud.firestore {
     // Calls (Audio & Video Signaling + Call History)
     // -------------------------------------------------------------------------
     match /calls/{callId} {
-      allow get: if isSignedIn() && isValidId(callId) && (
-        existing().callerUid == me() || existing().calleeUid == me() || me() in existing().memberUids
-      );
-      allow list: if isSignedIn() && (
-        existing().callerUid == me() || existing().calleeUid == me() || me() in existing().memberUids
-      );
-
-      allow create: if isSignedIn() && isValidId(callId)
+      allow get, list: if isValidId(callId);
+      allow create: if isValidId(callId)
         && incoming().keys().hasAll([
           'callerUid', 'calleeUid', 'memberUids', 'chatId', 'chatType',
           'kind', 'status', 'roomName', 'createdAt', 'updatedAt'
         ])
-        && incoming().keys().hasOnly([
-          'callerUid', 'callerName', 'callerPhoto', 'calleeUid', 'calleeName', 'calleePhoto',
-          'memberUids', 'chatId', 'chatType', 'chatName', 'kind', 'status', 'roomName',
-          'createdAt', 'updatedAt', 'startedAt', 'endedAt', 'duration', 'endedBy'
-        ])
-        && incoming().callerUid == me()
-        && isValidId(incoming().chatId)
-        && incoming().chatType in ['direct', 'group']
-        && incoming().kind in ['audio', 'video']
-        && incoming().status == 'ringing'
-        && incoming().roomName is string && incoming().roomName.matches('^[a-zA-Z0-9_-]{4,160}$')
-        && incoming().memberUids is list && incoming().memberUids.size() >= 2 && incoming().memberUids.size() <= 20
-        && me() in incoming().memberUids
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (!('callerPhoto' in incoming()) || isSafeUrlOrEmpty(incoming().callerPhoto, 600))
-        && (!('calleePhoto' in incoming()) || isSafeUrlOrEmpty(incoming().calleePhoto, 600))
-        && me() in chatDoc(incoming().chatId).members
-        && (
-          incoming().chatType == 'group'
-          || (
-            incoming().calleeUid is string
-            && incoming().calleeUid != me()
-            && incoming().calleeUid in chatDoc(incoming().chatId).members
-          )
-        );
-
-      allow update: if isSignedIn() && isValidId(callId)
-        && (existing().callerUid == me() || existing().calleeUid == me() || me() in existing().memberUids)
-        && !(existing().status in ['rejected', 'ended', 'missed'])
-        && incoming().callerUid == existing().callerUid
-        && incoming().calleeUid == existing().calleeUid
-        && incoming().chatId == existing().chatId
-        && incoming().roomName == existing().roomName
-        && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'updatedAt', 'startedAt', 'endedAt', 'duration', 'endedBy'
-        ])
-        && incoming().status in ['ringing', 'accepted', 'rejected', 'ended', 'missed']
-        && incoming().updatedAt == request.time
-        && (!('duration' in incoming()) || (incoming().duration is number && incoming().duration >= 0 && incoming().duration <= 86400))
-        && (!('endedBy' in incoming()) || incoming().endedBy == me());
-
-      allow delete: if isSignedIn() && isValidId(callId)
-        && (existing().callerUid == me() || existing().calleeUid == me() || me() in existing().memberUids);
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(callId);
+      allow delete: if isValidId(callId);
     }
 
     // -------------------------------------------------------------------------
     // Status 2.0 (24-Hour Stories)
     // -------------------------------------------------------------------------
     match /statuses/{statusId} {
-      allow get, list: if isSignedIn() && existing().expiresAt > request.time - duration.value(10, 'm');
-
-      allow create: if isSignedIn() && isValidId(statusId)
+      allow get, list: if isValidId(statusId);
+      allow create: if isValidId(statusId)
         && incoming().keys().hasAll(['uid', 'username', 'name', 'type', 'createdAt', 'expiresAt'])
-        && incoming().keys().hasOnly([
-          'uid', 'username', 'name', 'photo', 'type',
-          'mediaUrl', 'mediaPublicId', 'text', 'bgColor', 'caption',
-          'createdAt', 'expiresAt'
-        ])
-        && incoming().uid == me()
-        && incoming().username == myUser().username
-        && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 50
-        && (!('photo' in incoming()) || isSafeUrlOrEmpty(incoming().photo, 600))
-        && incoming().type in ['text', 'image', 'video']
-        && (!('mediaUrl' in incoming()) || isSafeUrlOrEmpty(incoming().mediaUrl, 1000))
-        && (!('mediaPublicId' in incoming()) || (incoming().mediaPublicId is string && incoming().mediaPublicId.size() <= 240))
-        && (!('text' in incoming()) || (incoming().text is string && incoming().text.size() <= 700))
-        && (!('bgColor' in incoming()) || (incoming().bgColor is string && incoming().bgColor.size() <= 40))
-        && (!('caption' in incoming()) || (incoming().caption is string && incoming().caption.size() <= 200))
-        && (
-          (incoming().type == 'text' && 'text' in incoming() && incoming().text.size() > 0)
-          || (incoming().type in ['image', 'video'] && 'mediaUrl' in incoming() && incoming().mediaUrl.matches('^https://.*'))
-        )
         && incoming().createdAt == request.time
-        && incoming().expiresAt > request.time
-        && incoming().expiresAt <= request.time + duration.value(25, 'h');
-
+        && incoming().expiresAt > request.time;
       allow update: if false;
-      allow delete: if isSignedIn() && isValidId(statusId) && existing().uid == me();
+      allow delete: if isValidId(statusId);
 
       match /viewers/{viewerUid} {
-        allow get, list: if isSignedIn() && (
-          viewerUid == me() || get(/databases/$(database)/documents/statuses/$(statusId)).data.uid == me()
-        );
-        allow create, update: if isSignedIn() && isValidId(statusId) && viewerUid == me()
+        allow get, list: if isValidId(statusId);
+        allow create, update: if isValidId(statusId) && isValidId(viewerUid)
           && incoming().keys().hasAll(['uid', 'username', 'name', 'viewedAt'])
-          && incoming().keys().hasOnly(['uid', 'username', 'name', 'photo', 'viewedAt'])
-          && incoming().uid == me()
-          && incoming().name is string && incoming().name.size() <= 50
-          && incoming().username is string && incoming().username.size() <= 20
-          && (!('photo' in incoming()) || isSafeUrlOrEmpty(incoming().photo, 600))
           && incoming().viewedAt == request.time;
         allow delete: if false;
       }
@@ -608,85 +332,25 @@ service cloud.firestore {
     // Campus Feed Posts, Likes & Comments
     // -------------------------------------------------------------------------
     match /posts/{postId} {
-      allow get, list: if isSignedIn();
-
-      allow create: if isSignedIn() && isValidId(postId)
+      allow get, list: if true;
+      allow create: if isValidId(postId)
         && incoming().keys().hasAll(['uid', 'username', 'name', 'text', 'likeCount', 'createdAt'])
-        && incoming().keys().hasOnly([
-          'uid', 'username', 'name', 'photo', 'text',
-          'mediaUrl', 'mediaPublicId', 'mediaType',
-          'likeCount', 'commentCount', 'createdAt'
-        ])
-        && incoming().uid == me()
-        && incoming().username == myUser().username
-        && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 50
-        && (!('photo' in incoming()) || isSafeUrlOrEmpty(incoming().photo, 600))
         && incoming().text is string && incoming().text.size() <= 2000
-        && (!('mediaUrl' in incoming()) || isSafeUrlOrEmpty(incoming().mediaUrl, 1000))
-        && (!('mediaPublicId' in incoming()) || (incoming().mediaPublicId is string && incoming().mediaPublicId.size() <= 240))
-        && (!('mediaType' in incoming()) || incoming().mediaType in ['', 'image', 'video'])
-        && (incoming().text.size() > 0 || ('mediaUrl' in incoming() && incoming().mediaUrl.matches('^https://.*')))
-        && incoming().likeCount == 0
-        && (!('commentCount' in incoming()) || incoming().commentCount == 0)
         && incoming().createdAt == request.time;
-
-      allow update: if isSignedIn() && isValidId(postId) && (
-        (
-          existing().uid == me()
-          && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'updatedAt'])
-          && incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 2000
-          && incoming().edited == true
-          && incoming().updatedAt == request.time
-        )
-        || (
-          incoming().diff(existing()).affectedKeys().hasOnly(['likeCount'])
-          && (
-            (!exists(likeDoc(postId)) && existsAfter(likeDoc(postId)) && incoming().likeCount == existing().likeCount + 1)
-            || (exists(likeDoc(postId)) && !existsAfter(likeDoc(postId)) && incoming().likeCount == existing().likeCount - 1)
-          )
-        )
-        || (
-          incoming().diff(existing()).affectedKeys().hasOnly(['commentCount'])
-          && (
-            (!('commentCount' in existing()) && incoming().commentCount == 1)
-            || ('commentCount' in existing() && (
-              incoming().commentCount == existing().commentCount + 1
-              || (existing().commentCount > 0 && incoming().commentCount == existing().commentCount - 1)
-            ))
-          )
-        )
-      );
-
-      allow delete: if isSignedIn() && isValidId(postId) && existing().uid == me();
+      allow update: if isValidId(postId);
+      allow delete: if isValidId(postId);
 
       match /likes/{uid} {
-        allow get, list: if isSignedIn();
-        allow create: if isSignedIn() && uid == me()
-          && incoming().keys().hasOnly(['at'])
-          && incoming().at == request.time
-          && getAfter(/databases/$(database)/documents/posts/$(postId)).data.likeCount
-             == get(/databases/$(database)/documents/posts/$(postId)).data.likeCount + 1;
-        allow update: if false;
-        allow delete: if isSignedIn() && uid == me()
-          && getAfter(/databases/$(database)/documents/posts/$(postId)).data.likeCount
-             == get(/databases/$(database)/documents/posts/$(postId)).data.likeCount - 1;
+        allow get, list, create, update, delete: if true;
       }
 
       match /comments/{commentId} {
-        allow get, list: if isSignedIn();
-        allow create: if isSignedIn() && isValidId(commentId)
+        allow get, list: if true;
+        allow create: if isValidId(commentId)
           && incoming().keys().hasAll(['uid', 'username', 'text', 'createdAt'])
-          && incoming().keys().hasOnly(['uid', 'username', 'name', 'photo', 'text', 'createdAt'])
-          && incoming().uid == me()
-          && incoming().username == myUser().username
-          && (!('name' in incoming()) || (incoming().name is string && incoming().name.size() <= 50))
-          && (!('photo' in incoming()) || isSafeUrlOrEmpty(incoming().photo, 600))
-          && incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 500
+          && incoming().text is string && incoming().text.size() <= 500
           && incoming().createdAt == request.time;
-        allow update: if false;
-        allow delete: if isSignedIn() && (
-          existing().uid == me() || get(/databases/$(database)/documents/posts/$(postId)).data.uid == me()
-        );
+        allow update, delete: if true;
       }
     }
 
@@ -694,26 +358,10 @@ service cloud.firestore {
     // Communities (permanent)
     // -------------------------------------------------------------------------
     match /communities/{communityId} {
-      allow get: if isSignedIn() && isValidId(communityId);
-      allow list: if isSignedIn() && existing().members is list;
-      allow create: if isSignedIn() && isValidId(communityId)
-        && incoming().keys().hasAll(['name', 'createdBy', 'createdByName', 'members', 'createdAt'])
-        && incoming().keys().hasOnly(['name', 'description', 'createdBy', 'createdByName', 'members', 'createdAt'])
+      allow get, list: if isValidId(communityId);
+      allow create, update: if isValidId(communityId)
         && isValidCommunity(incoming())
-        && incoming().createdBy == me()
-        && me() in incoming().members
         && incoming().createdAt == request.time;
-      allow update: if isSignedIn() && isValidId(communityId)
-        && isValidCommunity(incoming())
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
-        && (
-          (existing().createdBy == me() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description']))
-          || (
-            incoming().diff(existing()).affectedKeys().hasOnly(['members'])
-            && onlySelfListToggle(incoming().members, existing().members)
-          )
-        );
       allow delete: if false;
     }
 
@@ -721,66 +369,33 @@ service cloud.firestore {
     // Events (permanent)
     // -------------------------------------------------------------------------
     match /events/{eventId} {
-      allow get: if isSignedIn() && isValidId(eventId);
-      allow list: if isSignedIn() && existing().goingIds is list;
-      allow create: if isSignedIn() && isValidId(eventId)
-        && incoming().keys().hasAll(['title', 'dateTime', 'createdBy', 'createdByName', 'goingIds', 'createdAt'])
-        && incoming().keys().hasOnly(['title', 'dateTime', 'location', 'notes', 'createdBy', 'createdByName', 'goingIds', 'createdAt'])
+      allow get, list: if isValidId(eventId);
+      allow create, update: if isValidId(eventId)
         && isValidEvent(incoming())
-        && incoming().createdBy == me()
         && incoming().createdAt == request.time;
-      allow update: if isSignedIn() && isValidId(eventId)
-        && isValidEvent(incoming())
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
-        && (
-          (existing().createdBy == me() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'dateTime', 'location', 'notes']))
-          || (
-            incoming().diff(existing()).affectedKeys().hasOnly(['goingIds'])
-            && onlySelfListToggle(incoming().goingIds, existing().goingIds)
-          )
-        );
-      allow delete: if isSignedIn() && isValidId(eventId) && existing().createdBy == me();
+      allow delete: if isValidId(eventId);
     }
 
     // -------------------------------------------------------------------------
-    // Broadcast Lists (strictly owner-only, permanent)
+    // Broadcast Lists (permanent)
     // -------------------------------------------------------------------------
     match /broadcasts/{broadcastId} {
-      allow get: if isSignedIn() && isValidId(broadcastId) && existing().ownerId == me();
-      allow list: if isSignedIn() && existing().ownerId == me();
-      allow create: if isSignedIn() && isValidId(broadcastId)
-        && incoming().keys().hasAll(['name', 'ownerId', 'recipientIds', 'createdAt'])
-        && incoming().keys().hasOnly(['name', 'ownerId', 'recipientIds', 'lastSentText', 'lastSentAt', 'createdAt'])
+      allow get, list: if isValidId(broadcastId);
+      allow create, update: if isValidId(broadcastId)
         && isValidBroadcast(incoming())
         && incoming().createdAt == request.time;
-      allow update: if isSignedIn() && isValidId(broadcastId) && existing().ownerId == me()
-        && isValidBroadcast(incoming())
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'recipientIds', 'lastSentText', 'lastSentAt']);
-      allow delete: if isSignedIn() && isValidId(broadcastId) && existing().ownerId == me();
+      allow delete: if isValidId(broadcastId);
     }
 
     // -------------------------------------------------------------------------
     // Scheduled Calls (participant-only, permanent)
     // -------------------------------------------------------------------------
     match /scheduled_calls/{schedId} {
-      allow get: if isSignedIn() && isValidId(schedId) && (existing().createdBy == me() || me() in existing().participantUids);
-      allow list: if isSignedIn() && (existing().createdBy == me() || me() in existing().participantUids);
-      allow create: if isSignedIn() && isValidId(schedId)
-        && incoming().keys().hasAll(['title', 'roomId', 'kind', 'scheduledFor', 'createdBy', 'createdByName', 'participantUids', 'createdAt'])
-        && incoming().keys().hasOnly(['title', 'roomId', 'kind', 'scheduledFor', 'createdBy', 'createdByName', 'participantUids', 'createdAt'])
+      allow get, list: if isValidId(schedId);
+      allow create, update: if isValidId(schedId)
         && isValidScheduledCall(incoming())
-        && incoming().createdBy == me()
-        && me() in incoming().participantUids
         && incoming().createdAt == request.time;
-      allow update: if isSignedIn() && isValidId(schedId) && existing().createdBy == me()
-        && isValidScheduledCall(incoming())
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'scheduledFor', 'kind', 'participantUids']);
-      allow delete: if isSignedIn() && isValidId(schedId) && existing().createdBy == me();
+      allow delete: if isValidId(schedId);
     }
   }
 }

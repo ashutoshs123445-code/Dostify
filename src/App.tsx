@@ -1471,10 +1471,31 @@ export default function App() {
       setExactLookupError('Enter exact User ID (3–20 lowercase letters, numbers, or _).');
       return;
     }
-    if (!fbUid) return;
+    const myUid = fbUid || currentUser?.id || '';
+    if (!myUid) return;
     setExactLookupBusy(true);
     try {
-      const found = await lookupExactUserByUsername(cleaned, fbUid);
+      let found: DirectoryUser | null = null;
+      try {
+        found = await lookupExactUserByUsername(cleaned, myUid);
+      } catch (fbErr) {
+        console.warn('Firestore lookup error, attempting backend search fallback:', fbErr);
+      }
+
+      if (!found && authToken) {
+        try {
+          const res = await fetch(`/api/users/search?q=${encodeURIComponent(cleaned)}`, {
+            headers: { Authorization: `Bearer ${authToken}` },
+          });
+          const data = (await res.json().catch(() => ({}))) as { ok?: boolean; users?: DirectoryUser[] };
+          if (res.ok && data.users && data.users.length > 0) {
+            found = data.users[0];
+          }
+        } catch {
+          // ignore
+        }
+      }
+
       setExactLookupAttempted(true);
       setExactLookupResult(found);
     } catch (err) {
