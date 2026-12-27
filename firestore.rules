@@ -35,9 +35,24 @@ service cloud.firestore {
       return n is string && n.size() >= 3 && n.size() <= 20 && n.matches('^[a-z0-9_]{3,20}$');
     }
 
+    function isValidEmailHash(h) {
+      return h is string && h.size() == 64 && h.matches('^[a-f0-9]{64}$');
+    }
+
+    function ownsUid(uid) {
+      return request.auth == null
+        || uid == request.auth.uid
+        || (
+          'email' in request.auth.token
+          && request.auth.token.email is string
+          && exists(/databases/$(database)/documents/email_accounts/$(hashing.sha256(request.auth.token.email.lower().toUtf8()).toHexString().lower()))
+          && get(/databases/$(database)/documents/email_accounts/$(hashing.sha256(request.auth.token.email.lower().toUtf8()).toHexString().lower())).data.uid == uid
+        );
+    }
+
     function isValidUserFields(d) {
       return d.uid is string && isValidId(d.uid)
-        && (request.auth == null || d.uid == request.auth.uid)
+        && ownsUid(d.uid)
         && isValidUsername(d.username)
         && d.name is string && d.name.size() >= 1 && d.name.size() <= 50
         && (!('bio' in d) || (d.bio is string && d.bio.size() <= 200))
@@ -150,6 +165,22 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
+    // Canonical Email -> Permanent UID Mapping (SHA-256 hash key, NO listing, immutable)
+    // Ensures Google Sign-In & Gmail OTP ALWAYS open the exact same account.
+    // -------------------------------------------------------------------------
+    match /email_accounts/{emailHash} {
+      allow get: if isValidEmailHash(emailHash);
+      allow list: if false;
+      allow create: if isValidEmailHash(emailHash)
+        && incoming().keys().hasAll(['uid', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'updatedAt'])
+        && isValidId(incoming().uid)
+        && ownsUid(incoming().uid)
+        && incoming().updatedAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
     // Unique Usernames Registry (EXACT GET ONLY — NO LISTING / NO SUGGESTIONS)
     // -------------------------------------------------------------------------
     match /usernames/{uname} {
@@ -159,7 +190,7 @@ service cloud.firestore {
         && incoming().keys().hasAll(['uid'])
         && incoming().keys().hasOnly(['uid', 'createdAt'])
         && isValidId(incoming().uid)
-        && (request.auth == null || incoming().uid == request.auth.uid)
+        && ownsUid(incoming().uid)
         && (!('createdAt' in incoming()) || incoming().createdAt == request.time);
       allow update, delete: if false;
     }
@@ -196,7 +227,7 @@ service cloud.firestore {
         allow get: if isValidId(uid) && isValidId(docId);
         allow list: if false;
         allow create, update: if isValidId(uid) && docId == 'prefs'
-          && (request.auth == null || uid == request.auth.uid)
+          && ownsUid(uid)
           && isValidSettings(incoming());
         allow delete: if false;
       }
@@ -204,9 +235,9 @@ service cloud.firestore {
       // Persistent starred messages
       match /starred/{starId} {
         allow get: if isValidId(uid) && isValidId(starId);
-        allow list: if request.auth == null || uid == request.auth.uid;
+        allow list: if ownsUid(uid);
         allow create: if isValidId(uid) && isValidId(starId)
-          && (request.auth == null || uid == request.auth.uid)
+          && ownsUid(uid)
           && incoming().keys().hasAll(['msgId', 'roomId', 'roomName', 'senderName', 'text', 'time', 'createdAt'])
           && incoming().keys().hasOnly(['msgId', 'roomId', 'roomName', 'senderName', 'text', 'time', 'createdAt'])
           && incoming().msgId is string && incoming().msgId.size() <= 128
@@ -218,7 +249,7 @@ service cloud.firestore {
           && incoming().createdAt == request.time;
         allow update: if false;
         allow delete: if isValidId(uid) && isValidId(starId)
-          && (request.auth == null || uid == request.auth.uid);
+          && ownsUid(uid);
       }
     }
 
@@ -229,14 +260,14 @@ service cloud.firestore {
       allow get: if isValidId(uid);
       allow list: if false;
       allow create, update: if isValidId(uid)
-        && (request.auth == null || uid == request.auth.uid)
+        && ownsUid(uid)
         && incoming().keys().hasAll(['dataUrl', 'updatedAt'])
         && incoming().keys().hasOnly(['dataUrl', 'updatedAt'])
         && incoming().dataUrl is string
         && incoming().dataUrl.size() <= 150000
         && incoming().dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(uid) && (request.auth == null || uid == request.auth.uid);
+      allow delete: if isValidId(uid) && ownsUid(uid);
     }
 
     // -------------------------------------------------------------------------

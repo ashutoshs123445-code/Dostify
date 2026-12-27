@@ -3,6 +3,7 @@ import {
   getAuth,
   initializeAuth,
   browserLocalPersistence,
+  browserPopupRedirectResolver,
   indexedDBLocalPersistence,
   inMemoryPersistence,
   setPersistence,
@@ -32,9 +33,11 @@ const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 let authInstance: ReturnType<typeof getAuth>;
 try {
-  // Use browserLocalPersistence first to avoid Android / mobile IndexedDB lock contention & DB_TIMEOUT
+  // Use browserLocalPersistence first to avoid mobile IndexedDB lock contention & DB_TIMEOUT.
+  // browserPopupRedirectResolver is required when calling signInWithPopup with initializeAuth.
   authInstance = initializeAuth(app, {
     persistence: [browserLocalPersistence, indexedDBLocalPersistence, inMemoryPersistence],
+    popupRedirectResolver: browserPopupRedirectResolver,
   });
 } catch {
   authInstance = getAuth(app);
@@ -45,17 +48,17 @@ export async function signInWithGoogleSecure(): Promise<UserCredential> {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   try {
-    return await signInWithPopup(auth, provider);
+    return await signInWithPopup(auth, provider, browserPopupRedirectResolver);
   } catch (err: unknown) {
     const raw = String((err as { message?: string })?.message || '');
     const code = String((err as { code?: string })?.code || '');
     if (raw.includes('DB_TIMEOUT') || code === 'auth/internal-error') {
       try {
         await setPersistence(auth, browserLocalPersistence);
-        return await signInWithPopup(auth, provider);
-      } catch (retryErr: unknown) {
+        return await signInWithPopup(auth, provider, browserPopupRedirectResolver);
+      } catch {
         await setPersistence(auth, inMemoryPersistence).catch(() => {});
-        return await signInWithPopup(auth, provider);
+        return await signInWithPopup(auth, provider, browserPopupRedirectResolver);
       }
     }
     throw err;
@@ -165,6 +168,9 @@ export function friendlyFirebaseError(error: unknown): string {
   }
   if (raw.includes('DB_TIMEOUT') || raw.includes('auth/internal-error')) {
     return 'Browser local database timed out. Storage switched to fast mode — please tap Continue with Google once more.';
+  }
+  if (code === 'auth/argument-error' || raw.includes('auth/argument-error')) {
+    return 'Google sign-in popup could not initialize. Please refresh the page once and tap Continue with Google again.';
   }
   if (code === 'permission-denied' || raw.includes('permission-denied') || raw.includes('insufficient permissions')) {
     return 'Permission denied by Firestore rules. Please refresh the app and try again.';

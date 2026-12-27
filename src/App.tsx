@@ -42,9 +42,11 @@ import {
   logCallToFirestore,
   lookupExactUserResult,
   postStatusToFirestore,
+  registerEmailAccountLink,
   removeFriendship,
   removeStarredFromFirestore,
   removeUserAvatar,
+  resolveCanonicalUidForEmail,
   saveSettingsToFirestore,
   saveUserAvatar,
   sendChatMessageDoc,
@@ -235,21 +237,107 @@ function VoiceBubble({ src, duration }: { src: string; duration: string }) {
   );
 }
 
+const SESSION_STORAGE_KEY = 'dostify_session_v2';
+
+interface PersistedSession {
+  uid: string;
+  email: string;
+  method: 'google' | 'otp';
+  user?: AuthUser;
+  token?: string;
+  savedAt?: number;
+}
+
+function readPersistedSession(): PersistedSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PersistedSession>;
+      if (parsed?.uid && parsed?.email) {
+        return {
+          uid: String(parsed.uid),
+          email: String(parsed.email).trim().toLowerCase(),
+          method: parsed.method === 'google' ? 'google' : 'otp',
+          user: parsed.user,
+          token: parsed.token || localStorage.getItem('dostify_token') || undefined,
+          savedAt: Number(parsed.savedAt || Date.now()),
+        };
+      }
+    }
+    // Backwards compatibility with sessions created before this update (never log users out!)
+    const legacyRaw = localStorage.getItem('dostify_otp_session');
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw) as { uid?: string; email?: string };
+      if (legacy?.uid && legacy?.email) {
+        return {
+          uid: String(legacy.uid),
+          email: String(legacy.email).trim().toLowerCase(),
+          method: 'otp',
+          token: localStorage.getItem('dostify_token') || undefined,
+          savedAt: Date.now(),
+        };
+      }
+    }
+  } catch {
+    // Ignore malformed local cache
+  }
+  return null;
+}
+
+function writePersistedSession(session: PersistedSession): void {
+  if (typeof window === 'undefined') return;
+  try {
+    // Never store massive data URLs inside localStorage session snapshot
+    const safeUser = session.user
+      ? {
+          ...session.user,
+          photoUrl:
+            session.user.photoUrl && session.user.photoUrl.startsWith('data:')
+              ? undefined
+              : session.user.photoUrl,
+        }
+      : undefined;
+    localStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({ ...session, user: safeUser, savedAt: Date.now() }),
+    );
+    localStorage.setItem('dostify_otp_session', JSON.stringify({ uid: session.uid, email: session.email }));
+    if (session.token) localStorage.setItem('dostify_token', session.token);
+  } catch {
+    // Non-fatal if storage quota is full
+  }
+}
+
+function clearPersistedSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+    localStorage.removeItem('dostify_otp_session');
+    localStorage.removeItem('dostify_token');
+  } catch {
+    // Ignore
+  }
+}
+
 export default function App() {
   const urlParams = useMemo(() => getUrlParams(), []);
+  const initialSession = useMemo(() => readPersistedSession(), []);
+  const initialHasProfile = Boolean(initialSession?.user?.name && initialSession?.user?.username);
+
   const [dark, setDark] = useState(true);
   const [tab, setTab] = useState<Tab>(urlParams.tab || 'chats');
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('root');
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
-  // Permanent Firebase Auth + Firestore state
-  const [authToken, setAuthToken] = useState('');
-  const [authReady, setAuthReady] = useState(false);
-  const [fbUid, setFbUid] = useState('');
-  const [fbEmail, setFbEmail] = useState('');
-  const [fbPhoto, setFbPhoto] = useState('');
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  // Persistent Auth + Firestore state (instant hydration on refresh — zero flash, zero forced logout)
+  const [authToken, setAuthToken] = useState(() => initialSession?.token || (typeof window !== 'undefined' ? localStorage.getItem('dostify_token') || '' : ''));
+  const [authReady, setAuthReady] = useState(() => Boolean(initialHasProfile));
+  const [fbUid, setFbUid] = useState(() => initialSession?.uid || '');
+  const [fbEmail, setFbEmail] = useState(() => initialSession?.email || '');
+  const [fbPhoto, setFbPhoto] = useState(() => initialSession?.user?.photoUrl || '');
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => (initialHasProfile ? initialSession?.user || null : null));
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
 
   // Brevo Gmail 6-digit OTP state + Google Sign-In
@@ -414,11 +502,90 @@ export default function App() {
     void testConnection();
   }, []);
 
-  // Listen permanently to Firebase Auth state (survives reloads, restarts & code pushes!)
+  // Listen to Firebase Auth + keep existing local session intact across refreshes & offline states
   useEffect(() => {
+    let cancelled = false;
+
+    const hydrateUidProfile = async (
+      uid: string,
+      email: string,
+      method: 'google' | 'otp',
+      fallbackDisplayName = '',
+      fallbackPhoto = '',
+      token?: string,
+    ) => {
+      if (cancelled) return;
+      setFbUid(uid);
+      setFbEmail(email);
+      if (fallbackPhoto) setFbPhoto(fallbackPhoto);
+      if (token) setAuthToken(token);
+
+      const profile = await fetchOwnProfile(uid, email);
+      if (cancelled) return;
+
+      if (profile) {
+        setCurrentUser(profile);
+        setProfileName(profile.name);
+        setProfileUsername(profile.username);
+        setProfileAbout(profile.about);
+        setNeedsOnboarding(false);
+        writePersistedSession({ uid, email, method, user: profile, token });
+        void registerEmailAccountLink(email, uid);
+        void setPresenceOnline(uid, true);
+        const savedSettings = await loadSettingsFromFirestore(uid);
+        if (!cancelled) setSettings(savedSettings);
+      } else {
+        const draftUser: AuthUser = {
+          id: uid,
+          email,
+          name: fallbackDisplayName,
+          username: '',
+          about: 'Hey there! I am using Dostify.',
+          photoUrl: fallbackPhoto || undefined,
+          avatarHue: 1,
+        };
+        setCurrentUser(draftUser);
+        setProfileName(fallbackDisplayName);
+        setProfileUsername('');
+        setNeedsOnboarding(true);
+        writePersistedSession({ uid, email, method, user: draftUser, token });
+      }
+      setAuthReady(true);
+    };
+
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
-        const storedToken = localStorage.getItem('dostify_token');
+        const saved = readPersistedSession();
+        const storedToken = saved?.token || localStorage.getItem('dostify_token') || '';
+
+        // 1. Try refreshing existing persisted session directly from Firestore (survives server restarts & refreshes!)
+        if (saved?.uid && saved?.email) {
+          try {
+            const resolved = await resolveCanonicalUidForEmail(saved.email, saved.uid, true);
+            await hydrateUidProfile(
+              resolved.uid,
+              saved.email,
+              saved.method,
+              saved.user?.name || '',
+              saved.user?.photoUrl || '',
+              storedToken || undefined,
+            );
+            return;
+          } catch (err) {
+            console.warn('Background session refresh failed — keeping existing session active:', err);
+            if (saved.user?.name && saved.user?.username && !cancelled) {
+              setFbUid(saved.uid);
+              setFbEmail(saved.email);
+              if (storedToken) setAuthToken(storedToken);
+              setCurrentUser(saved.user);
+              setNeedsOnboarding(false);
+              setAuthReady(true);
+              return;
+            }
+          }
+        }
+
+        // 2. Fallback: legacy backend OTP token
         if (storedToken) {
           try {
             const meRes = await fetch('/api/auth/me', {
@@ -430,109 +597,58 @@ export default function App() {
               needsOnboarding?: boolean;
             };
             if (meRes.ok && meData.user) {
-              const otpUid = meData.user.id;
-              const otpEmail = meData.user.email || '';
-              setAuthToken(storedToken);
-              setFbUid(otpUid);
-              setFbEmail(otpEmail);
-              localStorage.setItem('dostify_otp_session', JSON.stringify({ uid: otpUid, email: otpEmail }));
-              try {
-                const profile = await fetchOwnProfile(otpUid, otpEmail);
-                if (profile) {
-                  setCurrentUser(profile);
-                  setProfileName(profile.name);
-                  setProfileUsername(profile.username);
-                  setProfileAbout(profile.about);
-                  setNeedsOnboarding(false);
-                  void setPresenceOnline(otpUid, true);
-                  const savedSettings = await loadSettingsFromFirestore(otpUid);
-                  setSettings(savedSettings);
-                  setAuthReady(true);
-                  return;
-                }
-              } catch (err) {
-                console.warn('OTP Firestore hydration error:', err);
-              }
-              setCurrentUser(meData.user);
-              setProfileName(meData.user.name || '');
-              setProfileUsername(meData.user.username || '');
-              setProfileAbout(meData.user.about || '');
-              setNeedsOnboarding(Boolean(meData.needsOnboarding || !meData.user.name || !meData.user.username));
-              setAuthReady(true);
+              const otpEmail = (meData.user.email || '').trim().toLowerCase();
+              const resolved = await resolveCanonicalUidForEmail(otpEmail, meData.user.id, true);
+              await hydrateUidProfile(
+                resolved.uid,
+                otpEmail,
+                'otp',
+                meData.user.name || '',
+                '',
+                storedToken,
+              );
               return;
             }
           } catch {
-            // token expired
+            // Keep UI clean if backend is temporarily unreachable
           }
         }
-        try {
-          const cachedRaw = localStorage.getItem('dostify_otp_session');
-          if (cachedRaw) {
-            const cached = JSON.parse(cachedRaw) as { uid?: string; email?: string };
-            if (cached?.uid && cached?.email) {
-              const profile = await fetchOwnProfile(cached.uid, cached.email);
-              if (profile) {
-                setFbUid(cached.uid);
-                setFbEmail(cached.email);
-                setCurrentUser(profile);
-                setProfileName(profile.name);
-                setProfileUsername(profile.username);
-                setProfileAbout(profile.about);
-                setNeedsOnboarding(false);
-                void setPresenceOnline(cached.uid, true);
-                const savedSettings = await loadSettingsFromFirestore(cached.uid);
-                setSettings(savedSettings);
-                setAuthReady(true);
-                return;
-              }
-            }
-          }
-        } catch {
-          // ignore corrupted cache
+
+        // Only show login screen if there is truly no active session on this device
+        if (!saved && !cancelled) {
+          setFbUid('');
+          setFbEmail('');
+          setFbPhoto('');
+          setCurrentUser(null);
+          setNeedsOnboarding(false);
         }
-        setFbUid('');
-        setFbEmail('');
-        setFbPhoto('');
-        setCurrentUser(null);
-        setNeedsOnboarding(false);
-        setAuthReady(true);
+        if (!cancelled) setAuthReady(true);
         return;
       }
-      setFbUid(fbUser.uid);
-      setFbEmail(fbUser.email || '');
-      setFbPhoto(fbUser.photoURL || '');
+
+      // Google / Firebase Auth user is active — map Gmail to its ONE permanent canonical UID
+      const googleEmail = (fbUser.email || '').trim().toLowerCase();
       try {
-        const profile = await fetchOwnProfile(fbUser.uid, fbUser.email || '');
-        if (profile) {
-          setCurrentUser(profile);
-          setProfileName(profile.name);
-          setProfileUsername(profile.username);
-          setProfileAbout(profile.about);
-          setNeedsOnboarding(false);
-          void setPresenceOnline(fbUser.uid, true);
-          const savedSettings = await loadSettingsFromFirestore(fbUser.uid);
-          setSettings(savedSettings);
-        } else {
-          setCurrentUser({
-            id: fbUser.uid,
-            email: fbUser.email || '',
-            name: fbUser.displayName || '',
-            username: '',
-            about: 'Hey there! I am using Dostify.',
-            photoUrl: fbUser.photoURL || undefined,
-            avatarHue: 1,
-          });
-          setProfileName(fbUser.displayName || '');
-          setProfileUsername('');
-          setNeedsOnboarding(true);
-        }
+        const resolved = await resolveCanonicalUidForEmail(googleEmail, fbUser.uid, true);
+        await hydrateUidProfile(
+          resolved.uid,
+          googleEmail,
+          'google',
+          fbUser.displayName || '',
+          fbUser.photoURL || '',
+        );
       } catch (err) {
-        setAuthError(friendlyFirebaseError(err));
-      } finally {
-        setAuthReady(true);
+        if (!cancelled) {
+          setAuthError(friendlyFirebaseError(err));
+          setAuthReady(true);
+        }
       }
     });
-    return () => unsub();
+
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, []);
 
   useEffect(() => {
@@ -759,57 +875,78 @@ export default function App() {
         localStorage.setItem('dostify_token', activeToken);
       }
 
-      const verifiedEmail = d.user?.email || d.email || emailInput.trim().toLowerCase();
-      const verifiedUid = d.user?.id || d.uid || `u_${verifiedEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
+      const verifiedEmail = (d.user?.email || d.email || emailInput.trim()).toLowerCase();
+      const serverUid = d.user?.id || d.uid || `u_${verifiedEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
 
-      // Avoid uid mismatch if another Firebase Auth Google user was previously signed in
-      if (!d.customToken && auth.currentUser && auth.currentUser.uid !== verifiedUid) {
+      // Resolve canonical UID by email so OTP & Google Sign-In ALWAYS open the exact same account!
+      const resolved = await resolveCanonicalUidForEmail(verifiedEmail, serverUid, true);
+      const canonicalUid = resolved.uid;
+
+      // Avoid uid mismatch only if a DIFFERENT Firebase Auth Google account was signed in
+      const currentAuthEmail = (auth.currentUser?.email || '').trim().toLowerCase();
+      if (!d.customToken && auth.currentUser && currentAuthEmail && currentAuthEmail !== verifiedEmail) {
         await signOut(auth).catch(() => {});
       }
 
-      localStorage.setItem('dostify_otp_session', JSON.stringify({ uid: verifiedUid, email: verifiedEmail }));
-
       let firestoreProfile: AuthUser | null = null;
       try {
-        firestoreProfile = await fetchOwnProfile(verifiedUid, verifiedEmail);
+        firestoreProfile = await fetchOwnProfile(canonicalUid, verifiedEmail);
       } catch (err) {
         console.warn('Could not load OTP profile from Firestore:', err);
       }
 
       if (firestoreProfile) {
         setCurrentUser(firestoreProfile);
-        setFbUid(verifiedUid);
+        setFbUid(canonicalUid);
         setFbEmail(verifiedEmail);
         setProfileName(firestoreProfile.name);
         setProfileUsername(firestoreProfile.username);
         setProfileAbout(firestoreProfile.about);
         setNeedsOnboarding(false);
-        void setPresenceOnline(verifiedUid, true);
-        const savedSettings = await loadSettingsFromFirestore(verifiedUid);
-        setSettings(savedSettings);
-      } else {
-        const resolvedUser: AuthUser = d.user || {
-          id: verifiedUid,
+        writePersistedSession({
+          uid: canonicalUid,
           email: verifiedEmail,
-          name: '',
-          username: '',
-          about: 'Hey there! I am using Dostify.',
-          avatarHue: 1,
+          method: 'otp',
+          user: firestoreProfile,
+          token: activeToken || undefined,
+        });
+        void registerEmailAccountLink(verifiedEmail, canonicalUid);
+        void setPresenceOnline(canonicalUid, true);
+        const savedSettings = await loadSettingsFromFirestore(canonicalUid);
+        setSettings(savedSettings);
+        showToast(`Welcome back, @${firestoreProfile.username}!`);
+      } else {
+        const resolvedUser: AuthUser = {
+          ...(d.user || {
+            name: '',
+            username: '',
+            about: 'Hey there! I am using Dostify.',
+            avatarHue: 1,
+          }),
+          id: canonicalUid,
+          email: verifiedEmail,
         };
         setCurrentUser(resolvedUser);
-        setFbUid(verifiedUid);
+        setFbUid(canonicalUid);
         setFbEmail(verifiedEmail);
         setProfileName(resolvedUser.name || '');
         setProfileUsername(resolvedUser.username || '');
         setProfileAbout(resolvedUser.about || '');
         setNeedsOnboarding(Boolean(d.needsOnboarding || !resolvedUser.name || !resolvedUser.username));
+        writePersistedSession({
+          uid: canonicalUid,
+          email: verifiedEmail,
+          method: 'otp',
+          user: resolvedUser,
+          token: activeToken || undefined,
+        });
+        showToast('Signed in successfully.');
       }
 
       setOtpDigits(['', '', '', '', '', '']);
       setOtpStep('email');
       setAuthError('');
       setAuthInfo('');
-      showToast('Logged in successfully via Gmail OTP!');
     } catch {
       setAuthError('Verification failed. Please try again.');
     } finally {
@@ -819,12 +956,13 @@ export default function App() {
 
   const saveProfileRequest = async (name: string, username: string, about: string): Promise<string | null> => {
     const uid = fbUid || currentUser?.id;
+    const email = (fbEmail || currentUser?.email || '').trim().toLowerCase();
     if (!uid) return 'Please sign in first.';
 
     try {
       const saved = await createOrUpdateUserProfile({
         uid,
-        email: fbEmail || currentUser?.email || '',
+        email,
         name,
         username,
         about,
@@ -838,6 +976,20 @@ export default function App() {
       } else if (currentUser?.photoUrl && !needsOnboarding) {
         saved.photoUrl = currentUser.photoUrl;
       }
+
+      // Permanently bind this Gmail address to its canonical UID (immutable first-owner win)
+      if (email) {
+        void registerEmailAccountLink(email, uid);
+      }
+
+      const prevSession = readPersistedSession();
+      writePersistedSession({
+        uid,
+        email,
+        method: prevSession?.method || (auth.currentUser ? 'google' : 'otp'),
+        user: saved,
+        token: authToken || prevSession?.token,
+      });
 
       // Sync with server backend when session token exists (non-blocking)
       if (authToken) {
@@ -906,8 +1058,7 @@ export default function App() {
       await setPresenceOnline(fbUid, false);
     }
     await signOut(auth).catch(() => {});
-    localStorage.removeItem('dostify_token');
-    localStorage.removeItem('dostify_otp_session');
+    clearPersistedSession();
     setAuthToken('');
     setFbUid('');
     setFbEmail('');
@@ -1841,17 +1992,17 @@ export default function App() {
           <div className="grid w-full max-w-[880px] overflow-hidden rounded-3xl border border-[#e2e8f0] bg-white shadow-xl md:grid-cols-[1.05fr_1fr] dark:border-[#1c2c35] dark:bg-[#0b141a]">
             <div className="flex flex-col justify-between bg-gradient-to-br from-[#071419] via-[#0b2621] to-[#0a1e24] p-8 text-white md:p-10">
               <div>
-                <img src="/dostify-logo.png" alt="Dostify 8D logo" className="h-16 w-16 rounded-2xl object-cover shadow-xl ring-1 ring-[#00e5a0]/45" />
+                <img src="/dostify-logo.png" alt="Dostify" className="h-16 w-16 rounded-2xl object-cover shadow-xl ring-1 ring-[#00e5a0]/45" />
                 <h1 className="mt-5 text-3xl font-extrabold tracking-tight text-balance">
                   Apne Log, Apni Duniya.
                 </h1>
                 <p className="mt-3 text-sm leading-relaxed text-[#b7c7cf]">
-                  Private messaging, DP profiles, voice notes, 24-hour status, communities, and crystal-clear audio &amp; video calls — permanently stored in Firestore.
+                  Private messaging, voice notes, 24-hour status, communities, and crystal-clear audio &amp; video calls.
                 </p>
               </div>
               <div className="mt-8 space-y-2.5 text-xs text-[#b7c7cf]">
-                <div className="flex items-center gap-2"><Lock className="h-4 w-4 text-[#00e5a0]" /> Exact @username search only — zero public suggestions</div>
-                <div className="flex items-center gap-2"><Bell className="h-4 w-4 text-[#00e5a0]" /> Background call notifications when in Recents</div>
+                <div className="flex items-center gap-2"><Lock className="h-4 w-4 shrink-0 text-[#00e5a0]" /> Find friends by exact @username — private by default</div>
+                <div className="flex items-center gap-2"><Bell className="h-4 w-4 shrink-0 text-[#00e5a0]" /> Real-time call &amp; message alerts, even in background</div>
               </div>
             </div>
 
@@ -1859,7 +2010,7 @@ export default function App() {
               <h2 className="text-xl font-bold">{otpStep === 'email' ? 'Sign in to Dostify' : 'Enter 6-digit code'}</h2>
               <p className="mt-1 text-xs text-[#667781] dark:text-[#8696a0]">
                 {otpStep === 'email'
-                  ? 'Sign in using your Gmail 6-digit OTP or Continue with Google.'
+                  ? 'Enter your Gmail to get a 6-digit code.'
                   : `Sent to ${emailInput.trim().toLowerCase()}. Check inbox or spam.`}
               </p>
 
@@ -1871,10 +2022,14 @@ export default function App() {
                       <input
                         type="email"
                         required
+                        autoComplete="email"
                         value={emailInput}
-                        onChange={(e) => setEmailInput(e.target.value)}
+                        onChange={(e) => {
+                          setEmailInput(e.target.value);
+                          if (authError) setAuthError('');
+                        }}
                         placeholder="yourname@gmail.com"
-                        className="mt-1.5 w-full rounded-xl border border-[#d1d7db] bg-[#f8fafc] px-4 py-3 text-sm outline-none focus:border-[#00a884] dark:border-[#2a3942] dark:bg-[#111b21]"
+                        className="mt-1.5 w-full rounded-xl border border-[#d1d7db] bg-[#f8fafc] px-4 py-3 text-sm outline-none transition focus:border-[#00a884] focus:ring-2 focus:ring-[#00a884]/20 dark:border-[#2a3942] dark:bg-[#111b21]"
                       />
                     </div>
                     {authError && <div className="rounded-xl bg-red-500/10 px-3.5 py-2.5 text-xs text-red-600 dark:text-red-400">{authError}</div>}
@@ -1889,7 +2044,7 @@ export default function App() {
 
                   <div className="flex items-center gap-3 text-[11px] text-[#667781] dark:text-[#8696a0]">
                     <span className="h-px flex-1 bg-[#e2e8f0] dark:bg-[#222e35]" />
-                    <span>or continue with Google</span>
+                    <span>or</span>
                     <span className="h-px flex-1 bg-[#e2e8f0] dark:bg-[#222e35]" />
                   </div>
 
@@ -1897,10 +2052,20 @@ export default function App() {
                     type="button"
                     disabled={googleBusy}
                     onClick={() => void handleGoogleSignIn()}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#d1d7db] py-2.5 text-sm font-semibold transition hover:bg-[#f0f2f5] disabled:opacity-60 dark:border-[#2a3942] dark:hover:bg-[#182229]"
+                    className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#d1d7db] py-2.5 text-sm font-semibold transition hover:bg-[#f0f2f5] disabled:opacity-60 dark:border-[#2a3942] dark:hover:bg-[#182229]"
                   >
-                    {googleBusy ? 'Connecting Google…' : 'Continue with Google'}
+                    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
+                      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z" />
+                      <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z" />
+                      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
+                    </svg>
+                    {googleBusy ? 'Connecting…' : 'Continue with Google'}
                   </button>
+
+                  <p className="text-center text-[11px] text-[#667781] dark:text-[#8696a0]">
+                    Same Gmail always opens your existing account.
+                  </p>
                 </div>
               ) : (
                 <form onSubmit={handleVerifyOtp} className="mt-6 space-y-4">

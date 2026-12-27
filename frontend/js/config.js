@@ -6,7 +6,8 @@ import { html, render, useState, useEffect, useRef, useMemo, useCallback }
 import { initializeApp }
   from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {
-  getAuth, initializeAuth, browserLocalPersistence, indexedDBLocalPersistence, inMemoryPersistence, setPersistence,
+  getAuth, initializeAuth, browserLocalPersistence, browserPopupRedirectResolver,
+  indexedDBLocalPersistence, inMemoryPersistence, setPersistence,
   onAuthStateChanged, signInWithPopup, GoogleAuthProvider,
   signInWithCustomToken, signOut,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
@@ -63,6 +64,7 @@ let authInstance;
 try {
   authInstance = initializeAuth(app, {
     persistence: [browserLocalPersistence, indexedDBLocalPersistence, inMemoryPersistence],
+    popupRedirectResolver: browserPopupRedirectResolver,
   });
 } catch {
   authInstance = getAuth(app);
@@ -73,17 +75,17 @@ export async function signInWithGoogleSecure() {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   try {
-    return await signInWithPopup(auth, provider);
+    return await signInWithPopup(auth, provider, browserPopupRedirectResolver);
   } catch (err) {
     const raw = String(err?.message || '');
     const code = String(err?.code || '');
     if (raw.includes('DB_TIMEOUT') || code === 'auth/internal-error') {
       try {
         await setPersistence(auth, browserLocalPersistence);
-        return await signInWithPopup(auth, provider);
-      } catch (retryErr) {
+        return await signInWithPopup(auth, provider, browserPopupRedirectResolver);
+      } catch {
         await setPersistence(auth, inMemoryPersistence).catch(() => {});
-        return await signInWithPopup(auth, provider);
+        return await signInWithPopup(auth, provider, browserPopupRedirectResolver);
       }
     }
     throw err;

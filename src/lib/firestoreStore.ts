@@ -328,6 +328,73 @@ export async function setPresenceOnline(uid: string, online: boolean): Promise<v
 }
 
 /* ============================================================================
+ * Unified Email -> Canonical Permanent UID Mapping
+ * Uses SHA-256(email) as doc ID (no raw emails stored, no listing allowed).
+ * Ensures Google Sign-In and Gmail 6-digit OTP ALWAYS open the exact same account.
+ * ========================================================================== */
+export async function emailAccountHash(email: string): Promise<string> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return '';
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const bytes = new TextEncoder().encode(normalized);
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  return '';
+}
+
+export async function registerEmailAccountLink(email: string, uid: string): Promise<void> {
+  if (!email || !uid) return;
+  try {
+    const hash = await emailAccountHash(email);
+    if (!hash) return;
+    const ref = doc(db, 'email_accounts', hash);
+    const snap = await getDoc(ref);
+    if (snap.exists()) return; // Immutable: never overwrite an existing account binding
+    await setDoc(ref, { uid, updatedAt: serverTimestamp() });
+  } catch (err) {
+    console.warn('registerEmailAccountLink non-fatal error:', err);
+  }
+}
+
+export async function resolveCanonicalUidForEmail(
+  email: string,
+  fallbackUid: string,
+  bindIfMissing = true,
+): Promise<{ uid: string; profileExists: boolean }> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !fallbackUid) return { uid: fallbackUid, profileExists: false };
+  try {
+    const hash = await emailAccountHash(cleanEmail);
+    if (hash) {
+      const linkSnap = await getDoc(doc(db, 'email_accounts', hash));
+      if (linkSnap.exists()) {
+        const linkedUid = String(linkSnap.data()?.uid || '');
+        if (linkedUid && /^[a-zA-Z0-9_-]{1,128}$/.test(linkedUid)) {
+          const userSnap = await getDoc(doc(db, 'users', linkedUid)).catch(() => null);
+          return { uid: linkedUid, profileExists: Boolean(userSnap?.exists()) };
+        }
+      }
+    }
+
+    const ownSnap = await getDoc(doc(db, 'users', fallbackUid)).catch(() => null);
+    const exists = Boolean(ownSnap?.exists());
+    if (bindIfMissing && exists && hash) {
+      await setDoc(doc(db, 'email_accounts', hash), {
+        uid: fallbackUid,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+    return { uid: fallbackUid, profileExists: exists };
+  } catch (err) {
+    console.warn('resolveCanonicalUidForEmail fallback:', err);
+    return { uid: fallbackUid, profileExists: false };
+  }
+}
+
+/* ============================================================================
  * Instagram-style EXACT User ID Lookup (NO listing, NO suggestions!)
  * ========================================================================== */
 export interface ExactUserLookupResult {
