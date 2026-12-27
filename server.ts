@@ -38,13 +38,65 @@ const BRAND_LOGO_URL = (() => {
 })();
 
 // Web Push (VAPID) for background call & message notifications when tab is in Recents
-const envVapidPub = (process.env.VAPID_PUBLIC_KEY || '').trim();
-const envVapidPriv = (process.env.VAPID_PRIVATE_KEY || '').trim();
-const generatedVapid = envVapidPub && envVapidPriv ? null : webpush.generateVAPIDKeys();
-const VAPID_PUBLIC_KEY = envVapidPub || generatedVapid!.publicKey;
-const VAPID_PRIVATE_KEY = envVapidPriv || generatedVapid!.privateKey;
-const VAPID_SUBJECT = (process.env.VAPID_SUBJECT || (BREVO_SENDER_EMAIL ? `mailto:${BREVO_SENDER_EMAIL}` : 'mailto:noreply@dostify.app')).trim();
-webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+function normalizeVapidSubject(raw: string): string {
+  const cleaned = raw.replace(/^['"]|['"]$/g, '').trim();
+  if (!cleaned) {
+    const sender = BREVO_SENDER_EMAIL.replace(/^['"]|['"]$/g, '').trim();
+    if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(sender)) return `mailto:${sender}`;
+    return 'mailto:noreply@dostify.app';
+  }
+  if (/^mailto:/i.test(cleaned) || /^https:\/\//i.test(cleaned)) {
+    try {
+      new URL(cleaned);
+      return cleaned;
+    } catch {
+      return 'mailto:noreply@dostify.app';
+    }
+  }
+  if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleaned)) {
+    return `mailto:${cleaned}`;
+  }
+  return 'mailto:noreply@dostify.app';
+}
+
+function normalizeVapidKey(raw: string): string {
+  return raw
+    .replace(/^['"]|['"]$/g, '')
+    .replace(/\s+/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+const envVapidPub = normalizeVapidKey(process.env.VAPID_PUBLIC_KEY || '');
+const envVapidPriv = normalizeVapidKey(process.env.VAPID_PRIVATE_KEY || '');
+const VAPID_SUBJECT = normalizeVapidSubject(process.env.VAPID_SUBJECT || '');
+
+let VAPID_PUBLIC_KEY = '';
+let VAPID_PRIVATE_KEY = '';
+let vapidSource: 'env' | 'ephemeral' = 'ephemeral';
+
+if (envVapidPub && envVapidPriv) {
+  try {
+    webpush.setVapidDetails(VAPID_SUBJECT, envVapidPub, envVapidPriv);
+    VAPID_PUBLIC_KEY = envVapidPub;
+    VAPID_PRIVATE_KEY = envVapidPriv;
+    vapidSource = 'env';
+  } catch (err) {
+    console.warn(
+      '[push] Invalid VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY in environment — falling back to temporary generated keys:',
+      err instanceof Error ? err.message : err,
+    );
+  }
+}
+
+if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
+  const generated = webpush.generateVAPIDKeys();
+  VAPID_PUBLIC_KEY = generated.publicKey;
+  VAPID_PRIVATE_KEY = generated.privateKey;
+  webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+  vapidSource = 'ephemeral';
+}
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 const OTP_COOLDOWN_MS = 60 * 1000;
