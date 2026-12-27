@@ -1,6 +1,6 @@
 {
   "id": "/",
-  "name": "Dostify — Messenger & Campus",
+  "name": "Dostify — Messenger & Calls",
   "short_name": "Dostify",
   "description": "Apne Log, Apni Duniya. Fast real-time messaging, voice notes, calling, status updates, and campus feed.",
   "start_url": "./index.html#/chats",
@@ -12,22 +12,22 @@
   "categories": ["social", "communication"],
   "icons": [
     {
-      "src": "./icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    },
-    {
-      "src": "./icon.svg",
+      "src": "./pwa-192x192.png",
       "sizes": "192x192",
-      "type": "image/svg+xml",
+      "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icon.svg",
+      "src": "./pwa-512x512.png",
       "sizes": "512x512",
-      "type": "image/svg+xml",
+      "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "./pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

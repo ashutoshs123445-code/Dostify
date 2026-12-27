@@ -22,13 +22,23 @@ messaging.onBackgroundMessage((payload) => {
   const tag = data.tag || `dostify-${data.type || 'msg'}`;
   const link = data.link || './index.html#/chats';
 
+  const isCall = data.type === 'call';
   self.registration.showNotification(title, {
     body,
-    icon: './icon.svg',
-    badge: './icon.svg',
+    icon: './pwa-192x192.png',
+    badge: './pwa-192x192.png',
     tag,
     renotify: true,
-    requireInteraction: data.type === 'call',
+    requireInteraction: isCall,
+    vibrate: isCall ? [450, 200, 450, 200, 450, 200, 450] : [180, 100, 180],
+    ...(isCall
+      ? {
+          actions: [
+            { action: 'accept', title: 'Accept' },
+            { action: 'decline', title: 'Decline' },
+          ],
+        }
+      : {}),
     data: { link, type: data.type, chatId: data.chatId, callId: data.callId },
   });
 });

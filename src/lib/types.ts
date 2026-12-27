@@ -1,4 +1,4 @@
-export type Tab = 'chats' | 'status' | 'calls' | 'feed' | 'friends' | 'profile';
+export type Tab = 'chats' | 'updates' | 'communities' | 'calls' | 'settings';
 
 export type CallKind = 'audio' | 'video';
 
@@ -9,6 +9,25 @@ export type CallPhase =
   | 'connecting'
   | 'connected'
   | 'ended';
+
+export type SettingsSection =
+  | 'root'
+  | 'profile'
+  | 'devices'
+  | 'account'
+  | 'privacy'
+  | 'lists'
+  | 'chats'
+  | 'appearance'
+  | 'broadcasts'
+  | 'events'
+  | 'notifications'
+  | 'storage'
+  | 'accessibility'
+  | 'language'
+  | 'help'
+  | 'updates'
+  | 'starred';
 
 export interface AuthUser {
   id: string;
@@ -38,12 +57,15 @@ export interface Msg {
   senderName?: string;
   text: string;
   time: string;
-  type?: 'text' | 'audio' | 'image' | 'call';
+  type?: 'text' | 'audio' | 'image' | 'doc' | 'call';
   audioUrl?: string;
   imageUrl?: string;
+  fileName?: string;
   duration?: string;
   reactions?: string[];
   replyPreview?: string;
+  edited?: boolean;
+  starred?: boolean;
 }
 
 export interface ChatThread {
@@ -95,6 +117,104 @@ export interface FeedPost {
   likes: string[];
   createdAt: number;
 }
+
+export interface CommunityItem {
+  id: string;
+  name: string;
+  description: string;
+  createdBy: string;
+  createdByName: string;
+  members: string[];
+  createdAt: number;
+}
+
+export interface EventItem {
+  id: string;
+  title: string;
+  dateTime: string;
+  location: string;
+  notes: string;
+  createdBy: string;
+  createdByName: string;
+  goingIds: string[];
+  createdAt: number;
+}
+
+export interface BroadcastItem {
+  id: string;
+  name: string;
+  ownerId: string;
+  recipientIds: string[];
+  lastSentText: string;
+  lastSentAt: number;
+  createdAt: number;
+}
+
+export interface ScheduledCallItem {
+  id: string;
+  title: string;
+  roomId: string;
+  kind: CallKind;
+  scheduledFor: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt: number;
+}
+
+export interface StarredItem {
+  msgId: string;
+  roomId: string;
+  roomName: string;
+  senderName: string;
+  text: string;
+  time: string;
+  createdAt: number;
+}
+
+export interface DeviceSession {
+  id: string;
+  device: string;
+  createdAt: number;
+  lastActiveAt: number;
+}
+
+export interface UserSettings {
+  lastSeenVisible: boolean;
+  readReceipts: boolean;
+  disappearingHours: number;
+  callAlerts: boolean;
+  messageAlerts: boolean;
+  vibrate: boolean;
+  enterToSend: boolean;
+  wallpaper: 'classic' | 'deep' | 'minimal';
+  fontSize: 'small' | 'normal' | 'large';
+  highContrast: boolean;
+  reduceMotion: boolean;
+  language: 'en' | 'hinglish';
+  blockedIds: string[];
+  favoriteChatIds: string[];
+  mutedChatIds: string[];
+  pinnedChatIds: string[];
+}
+
+export const DEFAULT_SETTINGS: UserSettings = {
+  lastSeenVisible: true,
+  readReceipts: true,
+  disappearingHours: 0,
+  callAlerts: true,
+  messageAlerts: true,
+  vibrate: true,
+  enterToSend: true,
+  wallpaper: 'classic',
+  fontSize: 'normal',
+  highContrast: false,
+  reduceMotion: false,
+  language: 'en',
+  blockedIds: [],
+  favoriteChatIds: [],
+  mutedChatIds: [],
+  pinnedChatIds: [],
+};
 
 export interface PeerSummary {
   peerId: string;

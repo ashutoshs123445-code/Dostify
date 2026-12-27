@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 import { AccessToken } from 'livekit-server-sdk';
+import * as webpush from 'web-push';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,6 +28,23 @@ const BREVO_SENDER_NAME = (process.env.BREVO_SENDER_NAME || 'Dostify').trim();
 const STRICT_GMAIL_ONLY = String(process.env.STRICT_GMAIL_ONLY || 'true').toLowerCase() !== 'false';
 const SESSION_SECRET = (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
 const OTP_SECRET = (process.env.OTP_SECRET || '').trim();
+
+const APP_URL = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+const BRAND_LOGO_URL = (() => {
+  const configured = (process.env.BRAND_LOGO_URL || '').trim();
+  if (/^https?:\/\//i.test(configured)) return configured;
+  if (/^https?:\/\//i.test(APP_URL) && !APP_URL.includes('MY_APP_URL')) return `${APP_URL}/dostify-logo.png`;
+  return 'https://dostify.ashutoshsingh.online/dostify-logo.png';
+})();
+
+// Web Push (VAPID) for background call & message notifications when tab is in Recents
+const envVapidPub = (process.env.VAPID_PUBLIC_KEY || '').trim();
+const envVapidPriv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+const generatedVapid = envVapidPub && envVapidPriv ? null : webpush.generateVAPIDKeys();
+const VAPID_PUBLIC_KEY = envVapidPub || generatedVapid!.publicKey;
+const VAPID_PRIVATE_KEY = envVapidPriv || generatedVapid!.privateKey;
+const VAPID_SUBJECT = (process.env.VAPID_SUBJECT || (BREVO_SENDER_EMAIL ? `mailto:${BREVO_SENDER_EMAIL}` : 'mailto:noreply@dostify.app')).trim();
+webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 const OTP_COOLDOWN_MS = 60 * 1000;
@@ -261,22 +279,75 @@ function publicUser(u: UserAccount): {
 }
 
 function buildOtpHtml(otp: string): string {
-  const boxes = otp
+  const safeOtp = String(otp).replace(/\D/g, '').slice(0, 6);
+  const cells = safeOtp
     .split('')
     .map(
       (d) =>
-        `<span style="display:inline-block;width:42px;height:52px;line-height:52px;margin:0 4px;font-size:24px;font-weight:700;color:#111b21;background:#f0f2f5;border:1px solid #d1d7db;border-radius:8px;text-align:center;">${d}</span>`,
+        `<td align="center" valign="middle" style="width:16.66%;height:50px;background:#13212a;border:1px solid #00a884;border-radius:10px;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:24px;font-weight:800;color:#e9edef;line-height:50px;mso-line-height-rule:exactly;">${d}</td>`,
     )
     .join('');
-  return `<!doctype html><html lang="en"><body style="margin:0;padding:24px;background:#f0f2f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#111b21;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:460px;margin:0 auto;background:#ffffff;border-radius:12px;border:1px solid #e9edef;overflow:hidden;">
-      <tr><td style="padding:20px 24px;background:#008069;color:#ffffff;font-size:20px;font-weight:700;">Dostify</td></tr>
-      <tr><td style="padding:28px 24px;text-align:center;">
-        <p style="margin:0 0 18px;font-size:15px;color:#3b4a54;">Use this 6-digit code to sign in. It expires in 5 minutes.</p>
-        <div style="margin:20px 0;">${boxes}</div>
-        <p style="margin:20px 0 0;font-size:12px;color:#667781;">Never share this code with anyone.</p>
-      </td></tr>
-    </table></body></html>`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="supported-color-schemes" content="dark light" />
+  <title>Dostify Sign-In Code</title>
+</head>
+<body style="margin:0;padding:18px 10px;background:#070d11;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#e9edef;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:440px;margin:0 auto;background:#0b141a;border-radius:20px;border:1px solid #1d323c;overflow:hidden;">
+    <tr>
+      <td style="padding:26px 24px 20px;background:linear-gradient(135deg,#071419 0%,#0b2621 60%,#0a1e24 100%);border-bottom:1px solid #163330;text-align:center;">
+        <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin:0 auto;">
+          <tr>
+            <td align="center" style="padding-bottom:12px;">
+              <img src="${BRAND_LOGO_URL}" width="64" height="64" alt="Dostify" style="display:block;width:64px;height:64px;border-radius:16px;border:1px solid rgba(0,229,160,0.45);box-shadow:0 8px 24px rgba(0,168,132,0.35);object-fit:cover;background:#0b141a;color:#00e5a0;font-weight:800;font-size:20px;text-align:center;line-height:64px;" />
+            </td>
+          </tr>
+          <tr>
+            <td align="center">
+              <div style="font-size:24px;font-weight:800;letter-spacing:-0.02em;color:#ffffff;">Dostify</div>
+              <div style="margin-top:4px;font-size:12px;letter-spacing:0.06em;text-transform:uppercase;color:#34d399;font-weight:600;">Secure Sign-In Verification</div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:28px 18px 26px;text-align:center;background:#0b141a;">
+        <p style="margin:0 0 20px;font-size:14px;line-height:1.55;color:#aebac1;">
+          Enter this 6-digit verification code to sign in to Dostify.<br />
+          It expires in <strong style="color:#ffffff;">5 minutes</strong>.
+        </p>
+
+        <table role="presentation" width="100%" cellspacing="6" cellpadding="0" border="0" align="center" style="max-width:324px;margin:0 auto;table-layout:fixed;border-collapse:separate;">
+          <tr>${cells}</tr>
+        </table>
+
+        <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin:18px auto 0;">
+          <tr>
+            <td style="padding:7px 14px;background:#111b21;border:1px solid #222e35;border-radius:999px;font-size:12px;color:#8696a0;">
+              Plain code: <strong style="color:#00e5a0;font-family:'SFMono-Regular',Consolas,monospace;letter-spacing:0.14em;">${safeOtp}</strong>
+            </td>
+          </tr>
+        </table>
+
+        <p style="margin:22px 0 0;font-size:12px;line-height:1.5;color:#718591;">
+          Never share this code with anyone. If you didn’t request this sign-in, you can safely ignore this email.
+        </p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:14px 20px;background:#091015;border-top:1px solid #162229;text-align:center;font-size:11px;color:#5c6f7a;">
+        Dostify · Apne Log, Apni Duniya.
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
 }
 
 async function sendBrevoOtpEmail(toEmail: string, otp: string): Promise<void> {
@@ -301,6 +372,135 @@ async function sendBrevoOtpEmail(toEmail: string, otp: string): Promise<void> {
   }
 }
 
+interface PushSubRecord {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  userAgent: string;
+  createdAt: number;
+}
+
+interface UserSettings {
+  lastSeenVisible: boolean;
+  readReceipts: boolean;
+  disappearingHours: number; // 0 = off, 24, 168
+  callAlerts: boolean;
+  messageAlerts: boolean;
+  vibrate: boolean;
+  enterToSend: boolean;
+  wallpaper: 'classic' | 'deep' | 'minimal';
+  fontSize: 'small' | 'normal' | 'large';
+  highContrast: boolean;
+  reduceMotion: boolean;
+  language: 'en' | 'hinglish';
+  blockedIds: string[];
+  favoriteChatIds: string[];
+  mutedChatIds: string[];
+  pinnedChatIds: string[];
+}
+
+interface CommunityRecord {
+  id: string;
+  name: string;
+  description: string;
+  createdBy: string;
+  createdByName: string;
+  members: string[];
+  createdAt: number;
+}
+
+interface EventRecord {
+  id: string;
+  title: string;
+  dateTime: string;
+  location: string;
+  notes: string;
+  createdBy: string;
+  createdByName: string;
+  goingIds: string[];
+  createdAt: number;
+}
+
+interface BroadcastRecord {
+  id: string;
+  name: string;
+  ownerId: string;
+  recipientIds: string[];
+  lastSentText: string;
+  lastSentAt: number;
+  createdAt: number;
+}
+
+interface ScheduledCallRecord {
+  id: string;
+  title: string;
+  roomId: string;
+  kind: 'audio' | 'video';
+  scheduledFor: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt: number;
+}
+
+interface StarredMessageRecord {
+  msgId: string;
+  roomId: string;
+  roomName: string;
+  senderName: string;
+  text: string;
+  time: string;
+  createdAt: number;
+}
+
+interface SessionDeviceRecord {
+  id: string;
+  device: string;
+  createdAt: number;
+  lastActiveAt: number;
+}
+
+function defaultSettings(): UserSettings {
+  return {
+    lastSeenVisible: true,
+    readReceipts: true,
+    disappearingHours: 0,
+    callAlerts: true,
+    messageAlerts: true,
+    vibrate: true,
+    enterToSend: true,
+    wallpaper: 'classic',
+    fontSize: 'normal',
+    highContrast: false,
+    reduceMotion: false,
+    language: 'en',
+    blockedIds: [],
+    favoriteChatIds: [],
+    mutedChatIds: [],
+    pinnedChatIds: [],
+  };
+}
+
+function isSafePushEndpoint(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || raw.length < 16 || raw.length > 2048) return false;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /* ============================================================================
  * Clean Empty In-Memory Production Stores (ZERO dummy contacts or fake logs)
  * ========================================================================== */
@@ -314,11 +514,69 @@ const callLogs: CallLogRecord[] = [];
 const statuses: StatusRecord[] = [];
 const posts: PostRecord[] = [];
 const rooms = new Map<string, Map<string, PeerClient>>();
+const pushSubsByUser = new Map<string, PushSubRecord[]>();
+const settingsByUser = new Map<string, UserSettings>();
+const communities: CommunityRecord[] = [];
+const eventsList: EventRecord[] = [];
+const broadcasts: BroadcastRecord[] = [];
+const scheduledCalls: ScheduledCallRecord[] = [];
+const starredByUser = new Map<string, StarredMessageRecord[]>();
+const devicesByUser = new Map<string, SessionDeviceRecord[]>();
 
 const MAX_MESSAGES_PER_ROOM = 200;
 const MAX_CALL_LOGS = 100;
 const MAX_STATUSES = 100;
 const MAX_POSTS = 100;
+
+function getOrCreateSettings(userId: string): UserSettings {
+  let s = settingsByUser.get(userId);
+  if (!s) {
+    s = defaultSettings();
+    settingsByUser.set(userId, s);
+  }
+  return s;
+}
+
+async function sendWebPushToUser(userId: string, payload: Record<string, unknown>): Promise<number> {
+  const subs = pushSubsByUser.get(userId);
+  if (!subs || subs.length === 0) return 0;
+  const userSettings = getOrCreateSettings(userId);
+  if (payload.type === 'call' && !userSettings.callAlerts) return 0;
+  if (payload.type !== 'call' && !userSettings.messageAlerts) return 0;
+
+  let sent = 0;
+  const alive: PushSubRecord[] = [];
+  await Promise.all(
+    subs.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          { endpoint: sub.endpoint, keys: sub.keys },
+          JSON.stringify(payload),
+          { TTL: payload.type === 'call' ? 60 : 3600, urgency: payload.type === 'call' ? 'high' : 'normal' },
+        );
+        sent += 1;
+        alive.push(sub);
+      } catch (err: unknown) {
+        const statusCode = (err as { statusCode?: number })?.statusCode;
+        if (statusCode !== 404 && statusCode !== 410) {
+          alive.push(sub);
+        }
+      }
+    }),
+  );
+  pushSubsByUser.set(userId, alive);
+  return sent;
+}
+
+function sendWebPushToRoom(roomId: string, excludeUserId: string, payload: Record<string, unknown>): void {
+  const chat = chatsById.get(roomId);
+  if (!chat) return;
+  for (const memberId of chat.members) {
+    if (memberId !== excludeUserId) {
+      void sendWebPushToUser(memberId, payload);
+    }
+  }
+}
 
 function isUserOnline(userId: string): boolean {
   for (const room of rooms.values()) {
@@ -537,6 +795,12 @@ app.post('/api/auth/verify-otp', (req, res) => {
   } else {
     user.lastSeen = now;
   }
+
+  const ua = safeText(req.headers['user-agent'], 120) || 'Web browser';
+  const devices = devicesByUser.get(user.id) || [];
+  devices.unshift({ id: `dev_${crypto.randomBytes(4).toString('hex')}`, device: ua, createdAt: now, lastActiveAt: now });
+  if (devices.length > 8) devices.length = 8;
+  devicesByUser.set(user.id, devices);
 
   const token = signSessionToken(user.id);
   return res.json({
@@ -770,7 +1034,383 @@ app.post('/api/rooms/:roomId/messages', (req, res) => {
   };
   appendRoomMessage(msg);
   broadcastToRoom(roomId, { type: 'chat-message', message: msg }, '');
+  sendWebPushToRoom(roomId, senderId, {
+    type: 'message',
+    title: senderName,
+    body: type === 'audio' ? 'Voice message' : type === 'image' ? 'Photo' : text.slice(0, 120),
+    roomId,
+    tag: `dostify-msg-${roomId}`,
+  });
   return res.status(201).json({ ok: true, message: msg });
+});
+
+app.patch('/api/rooms/:roomId/messages/:msgId', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const roomId = safeId(req.params.roomId, '');
+  const msgId = safeId(req.params.msgId, '');
+  const text = safeText(req.body?.text, 4000);
+  if (!roomId || !msgId || !text) return res.status(400).json({ error: 'Invalid edit request.' });
+  const list = roomMessages.get(roomId) || [];
+  const msg = list.find((m) => m.id === msgId);
+  if (!msg) return res.status(404).json({ error: 'Message not found.' });
+  if (msg.senderId !== user.id) return res.status(403).json({ error: 'You can only edit your own messages.' });
+  msg.text = text;
+  broadcastToRoom(roomId, { type: 'chat-edit', roomId, msgId, text }, '');
+  return res.json({ ok: true, message: msg });
+});
+
+app.delete('/api/rooms/:roomId/messages/:msgId', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const roomId = safeId(req.params.roomId, '');
+  const msgId = safeId(req.params.msgId, '');
+  const list = roomMessages.get(roomId) || [];
+  const idx = list.findIndex((m) => m.id === msgId);
+  if (idx === -1) return res.status(404).json({ error: 'Message not found.' });
+  if (list[idx].senderId !== user.id) return res.status(403).json({ error: 'You can only delete your own messages.' });
+  list.splice(idx, 1);
+  broadcastToRoom(roomId, { type: 'chat-delete', roomId, msgId }, '');
+  return res.json({ ok: true });
+});
+
+app.post('/api/rooms/:roomId/messages/:msgId/react', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const roomId = safeId(req.params.roomId, '');
+  const msgId = safeId(req.params.msgId, '');
+  const emoji = safeText(req.body?.emoji, 8);
+  if (!emoji) return res.status(400).json({ error: 'Emoji required.' });
+  const list = roomMessages.get(roomId) || [];
+  const msg = list.find((m) => m.id === msgId);
+  if (!msg) return res.status(404).json({ error: 'Message not found.' });
+  const existing = msg.reactions[emoji] || [];
+  const idx = existing.indexOf(user.id);
+  if (idx >= 0) existing.splice(idx, 1);
+  else existing.push(user.id);
+  if (existing.length > 0) msg.reactions[emoji] = existing;
+  else delete msg.reactions[emoji];
+  broadcastToRoom(roomId, { type: 'chat-react', roomId, msgId, reactions: msg.reactions }, '');
+  return res.json({ ok: true, reactions: msg.reactions });
+});
+
+/* ---------- Web Push Notifications (Background Call & Message Alerts) ---------- */
+app.get('/api/push/public-key', (_req, res) => {
+  res.json({ ok: true, publicKey: VAPID_PUBLIC_KEY });
+});
+
+app.post('/api/push/subscribe', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const endpoint = req.body?.endpoint;
+  const p256dh = typeof req.body?.keys?.p256dh === 'string' ? req.body.keys.p256dh.trim() : '';
+  const auth = typeof req.body?.keys?.auth === 'string' ? req.body.keys.auth.trim() : '';
+  if (!isSafePushEndpoint(endpoint) || p256dh.length < 16 || p256dh.length > 512 || auth.length < 8 || auth.length > 256) {
+    return res.status(400).json({ error: 'Invalid push subscription.' });
+  }
+  const existing = (pushSubsByUser.get(user.id) || []).filter((s) => s.endpoint !== endpoint);
+  existing.unshift({
+    endpoint,
+    keys: { p256dh, auth },
+    userAgent: safeText(req.headers['user-agent'], 120),
+    createdAt: Date.now(),
+  });
+  if (existing.length > 5) existing.length = 5;
+  pushSubsByUser.set(user.id, existing);
+  return res.json({ ok: true, subscriptions: existing.length });
+});
+
+app.post('/api/push/unsubscribe', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const endpoint = String(req.body?.endpoint || '');
+  const list = (pushSubsByUser.get(user.id) || []).filter((s) => s.endpoint !== endpoint);
+  pushSubsByUser.set(user.id, list);
+  return res.json({ ok: true });
+});
+
+app.post('/api/push/test', async (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const sent = await sendWebPushToUser(user.id, {
+    type: 'call',
+    title: 'Dostify test call alert',
+    body: 'Background call notifications are active on this device.',
+    roomId: '',
+    callId: `test-${Date.now()}`,
+    kind: 'video',
+    tag: 'dostify-test-push',
+  });
+  return res.json({ ok: true, sent });
+});
+
+/* ---------- User Settings, Linked Devices & Starred Messages ---------- */
+app.get('/api/settings', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  return res.json({ ok: true, settings: getOrCreateSettings(user.id) });
+});
+
+app.patch('/api/settings', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const s = getOrCreateSettings(user.id);
+  const b = req.body || {};
+  if (typeof b.lastSeenVisible === 'boolean') s.lastSeenVisible = b.lastSeenVisible;
+  if (typeof b.readReceipts === 'boolean') s.readReceipts = b.readReceipts;
+  if ([0, 24, 168].includes(Number(b.disappearingHours))) s.disappearingHours = Number(b.disappearingHours);
+  if (typeof b.callAlerts === 'boolean') s.callAlerts = b.callAlerts;
+  if (typeof b.messageAlerts === 'boolean') s.messageAlerts = b.messageAlerts;
+  if (typeof b.vibrate === 'boolean') s.vibrate = b.vibrate;
+  if (typeof b.enterToSend === 'boolean') s.enterToSend = b.enterToSend;
+  if (['classic', 'deep', 'minimal'].includes(b.wallpaper)) s.wallpaper = b.wallpaper;
+  if (['small', 'normal', 'large'].includes(b.fontSize)) s.fontSize = b.fontSize;
+  if (typeof b.highContrast === 'boolean') s.highContrast = b.highContrast;
+  if (typeof b.reduceMotion === 'boolean') s.reduceMotion = b.reduceMotion;
+  if (['en', 'hinglish'].includes(b.language)) s.language = b.language;
+  if (Array.isArray(b.blockedIds)) s.blockedIds = b.blockedIds.map((x: unknown) => safeId(x, '')).filter(Boolean).slice(0, 100);
+  if (Array.isArray(b.favoriteChatIds)) s.favoriteChatIds = b.favoriteChatIds.map((x: unknown) => safeId(x, '')).filter(Boolean).slice(0, 100);
+  if (Array.isArray(b.mutedChatIds)) s.mutedChatIds = b.mutedChatIds.map((x: unknown) => safeId(x, '')).filter(Boolean).slice(0, 100);
+  if (Array.isArray(b.pinnedChatIds)) s.pinnedChatIds = b.pinnedChatIds.map((x: unknown) => safeId(x, '')).filter(Boolean).slice(0, 10);
+  return res.json({ ok: true, settings: s });
+});
+
+app.get('/api/devices', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  return res.json({
+    ok: true,
+    devices: devicesByUser.get(user.id) || [],
+    pushCount: (pushSubsByUser.get(user.id) || []).length,
+  });
+});
+
+app.get('/api/starred', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  return res.json({ ok: true, items: starredByUser.get(user.id) || [] });
+});
+
+app.post('/api/starred', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const msgId = safeId(req.body?.msgId, '');
+  const roomId = safeId(req.body?.roomId, '');
+  const text = safeText(req.body?.text, 1000);
+  if (!msgId || !text) return res.status(400).json({ error: 'Invalid message.' });
+  const list = (starredByUser.get(user.id) || []).filter((x) => x.msgId !== msgId);
+  list.unshift({
+    msgId,
+    roomId,
+    roomName: safeText(req.body?.roomName, 60) || roomId,
+    senderName: safeText(req.body?.senderName, 60) || 'Dostify User',
+    text,
+    time: safeText(req.body?.time, 20) || formatClock(Date.now()),
+    createdAt: Date.now(),
+  });
+  if (list.length > 100) list.length = 100;
+  starredByUser.set(user.id, list);
+  return res.status(201).json({ ok: true, items: list });
+});
+
+app.delete('/api/starred/:msgId', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const msgId = safeId(req.params.msgId, '');
+  const list = (starredByUser.get(user.id) || []).filter((x) => x.msgId !== msgId);
+  starredByUser.set(user.id, list);
+  return res.json({ ok: true, items: list });
+});
+
+/* ---------- Communities, Events, Broadcasts, Scheduled Calls (EMPTY until created) ---------- */
+app.get('/api/communities', (_req, res) => {
+  res.json({ ok: true, communities });
+});
+
+app.post('/api/communities', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const name = safeText(req.body?.name, 60);
+  const description = safeText(req.body?.description, 240);
+  if (name.length < 2) return res.status(400).json({ error: 'Enter a community name.' });
+  const item: CommunityRecord = {
+    id: `com_${crypto.randomBytes(5).toString('hex')}`,
+    name,
+    description,
+    createdBy: user.id,
+    createdByName: user.name || user.username,
+    members: [user.id],
+    createdAt: Date.now(),
+  };
+  communities.unshift(item);
+  if (communities.length > 100) communities.length = 100;
+  return res.status(201).json({ ok: true, community: item });
+});
+
+app.post('/api/communities/:id/join', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const c = communities.find((x) => x.id === req.params.id);
+  if (!c) return res.status(404).json({ error: 'Community not found.' });
+  if (!c.members.includes(user.id)) c.members.push(user.id);
+  return res.json({ ok: true, community: c });
+});
+
+app.get('/api/events', (_req, res) => {
+  res.json({ ok: true, events: eventsList });
+});
+
+app.post('/api/events', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const title = safeText(req.body?.title, 80);
+  const dateTime = safeText(req.body?.dateTime, 40);
+  const location = safeText(req.body?.location, 100);
+  const notes = safeText(req.body?.notes, 300);
+  if (!title || !dateTime) return res.status(400).json({ error: 'Title and date/time are required.' });
+  const item: EventRecord = {
+    id: `ev_${crypto.randomBytes(5).toString('hex')}`,
+    title,
+    dateTime,
+    location,
+    notes,
+    createdBy: user.id,
+    createdByName: user.name || user.username,
+    goingIds: [user.id],
+    createdAt: Date.now(),
+  };
+  eventsList.unshift(item);
+  if (eventsList.length > 100) eventsList.length = 100;
+  return res.status(201).json({ ok: true, event: item });
+});
+
+app.post('/api/events/:id/rsvp', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const ev = eventsList.find((x) => x.id === req.params.id);
+  if (!ev) return res.status(404).json({ error: 'Event not found.' });
+  const idx = ev.goingIds.indexOf(user.id);
+  if (idx >= 0) ev.goingIds.splice(idx, 1);
+  else ev.goingIds.push(user.id);
+  return res.json({ ok: true, event: ev });
+});
+
+app.delete('/api/events/:id', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const idx = eventsList.findIndex((x) => x.id === req.params.id && x.createdBy === user.id);
+  if (idx === -1) return res.status(404).json({ error: 'Event not found.' });
+  eventsList.splice(idx, 1);
+  return res.json({ ok: true });
+});
+
+app.get('/api/broadcasts', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  res.json({ ok: true, broadcasts: broadcasts.filter((b) => b.ownerId === user.id) });
+});
+
+app.post('/api/broadcasts', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const name = safeText(req.body?.name, 60);
+  const rawRecipients = Array.isArray(req.body?.recipientIds) ? req.body.recipientIds : [];
+  if (!name) return res.status(400).json({ error: 'Enter a list name.' });
+  const recipientIds = rawRecipients.map((r: unknown) => safeId(r, '')).filter((id: string) => id && id !== user.id && usersById.has(id));
+  const item: BroadcastRecord = {
+    id: `bc_${crypto.randomBytes(5).toString('hex')}`,
+    name,
+    ownerId: user.id,
+    recipientIds,
+    lastSentText: '',
+    lastSentAt: 0,
+    createdAt: Date.now(),
+  };
+  broadcasts.unshift(item);
+  return res.status(201).json({ ok: true, broadcast: item });
+});
+
+app.post('/api/broadcasts/:id/send', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const bc = broadcasts.find((x) => x.id === req.params.id && x.ownerId === user.id);
+  if (!bc) return res.status(404).json({ error: 'Broadcast list not found.' });
+  const text = safeText(req.body?.text, 2000);
+  if (!text) return res.status(400).json({ error: 'Message text is required.' });
+  const now = Date.now();
+  let sent = 0;
+  for (const rid of bc.recipientIds) {
+    const pair = [user.id, rid].sort();
+    const chatId = `dm_${pair[0]}_${pair[1]}`;
+    if (!chatsById.has(chatId)) {
+      chatsById.set(chatId, { id: chatId, type: 'direct', name: '', members: pair, createdBy: user.id, createdAt: now, lastMessage: '', lastTime: '', lastAt: now });
+    }
+    const msg: StoredMessage = {
+      id: `m-${now}-${crypto.randomBytes(3).toString('hex')}`,
+      roomId: chatId,
+      senderId: user.id,
+      senderName: user.name || user.username,
+      text,
+      time: formatClock(now),
+      type: 'text',
+      reactions: {},
+      createdAt: now,
+    };
+    appendRoomMessage(msg);
+    broadcastToRoom(chatId, { type: 'chat-message', message: msg }, '');
+    void sendWebPushToUser(rid, { type: 'message', title: user.name || user.username, body: text.slice(0, 120), roomId: chatId, tag: `dostify-msg-${chatId}` });
+    sent += 1;
+  }
+  bc.lastSentText = text;
+  bc.lastSentAt = now;
+  return res.json({ ok: true, sent, broadcast: bc });
+});
+
+app.delete('/api/broadcasts/:id', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const idx = broadcasts.findIndex((x) => x.id === req.params.id && x.ownerId === user.id);
+  if (idx === -1) return res.status(404).json({ error: 'Broadcast list not found.' });
+  broadcasts.splice(idx, 1);
+  return res.json({ ok: true });
+});
+
+app.get('/api/scheduled-calls', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  res.json({ ok: true, scheduledCalls });
+});
+
+app.post('/api/scheduled-calls', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const title = safeText(req.body?.title, 60);
+  const scheduledFor = safeText(req.body?.scheduledFor, 40);
+  const kind = req.body?.kind === 'video' ? 'video' : 'audio';
+  const roomId = safeId(req.body?.roomId, `call_${crypto.randomBytes(4).toString('hex')}`);
+  if (!title || !scheduledFor) return res.status(400).json({ error: 'Title and time are required.' });
+  const item: ScheduledCallRecord = {
+    id: `sc_${crypto.randomBytes(5).toString('hex')}`,
+    title,
+    roomId,
+    kind,
+    scheduledFor,
+    createdBy: user.id,
+    createdByName: user.name || user.username,
+    createdAt: Date.now(),
+  };
+  scheduledCalls.unshift(item);
+  if (scheduledCalls.length > 50) scheduledCalls.length = 50;
+  return res.status(201).json({ ok: true, scheduledCall: item });
+});
+
+app.delete('/api/scheduled-calls/:id', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in required.' });
+  const idx = scheduledCalls.findIndex((x) => x.id === req.params.id && x.createdBy === user.id);
+  if (idx === -1) return res.status(404).json({ error: 'Scheduled call not found.' });
+  scheduledCalls.splice(idx, 1);
+  return res.json({ ok: true });
 });
 
 /* ---------- Call Logs (EMPTY until real calls happen) ---------- */
@@ -1028,6 +1668,13 @@ wss.on('connection', (ws) => {
       };
       appendRoomMessage(msg);
       broadcastToRoom(currentPeer.roomId, { type: 'chat-message', message: msg }, currentPeer.peerId);
+      sendWebPushToRoom(currentPeer.roomId, currentPeer.peerId, {
+        type: 'message',
+        title: currentPeer.name,
+        body: text.slice(0, 120),
+        roomId: currentPeer.roomId,
+        tag: `dostify-msg-${currentPeer.roomId}`,
+      });
       return;
     }
 
@@ -1055,6 +1702,25 @@ wss.on('connection', (ws) => {
         if (target) sendJson(target.ws, envelope);
       } else {
         broadcastToRoom(currentPeer.roomId, envelope, currentPeer.peerId);
+      }
+
+      // Trigger background Web Push notification for incoming calls (works when tab is in Recents!)
+      if (type === 'call-invite') {
+        const kindLabel = data.kind === 'video' ? 'video' : 'audio';
+        const callPayload = {
+          type: 'call',
+          title: `Incoming ${kindLabel} call`,
+          body: `${currentPeer.name} is calling you on Dostify`,
+          roomId: currentPeer.roomId,
+          callId: safeId(data.callId, `call-${Date.now()}`),
+          kind: kindLabel,
+          tag: `dostify-call-${safeId(data.callId, currentPeer.roomId)}`,
+        };
+        if (targetPeerId) {
+          void sendWebPushToUser(targetPeerId, callPayload);
+        } else {
+          sendWebPushToRoom(currentPeer.roomId, currentPeer.peerId, callPayload);
+        }
       }
     }
   });

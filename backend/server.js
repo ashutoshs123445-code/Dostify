@@ -108,41 +108,82 @@ const cloudinaryConfigured = Boolean(
   CLOUDINARY_CLOUD_NAME && CLOUDINARY_API_KEY && CLOUDINARY_API_SECRET
 );
 
-function buildOtpEmailHtml(otp) {
-  const digits = String(otp).split('').map((d) => (
-    `<span style="display:inline-block;width:42px;height:52px;line-height:52px;margin:0 4px;font-size:26px;font-weight:800;color:#111b21;background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;text-align:center;">${d}</span>`
-  )).join('');
+const BRAND_LOGO_URL = (() => {
+  const configured = (process.env.BRAND_LOGO_URL || '').trim();
+  if (/^https?:\/\//i.test(configured)) return configured;
+  return 'https://dostify.ashutoshsingh.online/dostify-logo.png';
+})();
 
-  return `
-  <!doctype html>
-  <html lang="en">
-  <body style="margin:0;padding:24px;background:#f4f5f7;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#111b21;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:16px;border:1px solid #e5e7eb;overflow:hidden;">
-      <tr>
-        <td style="padding:24px 28px;background:#008069;color:#ffffff;">
-          <div style="font-size:24px;font-weight:800;letter-spacing:-0.02em;">Dostify</div>
-          <div style="font-size:13px;opacity:0.9;margin-top:2px;">Your one-time sign-in code</div>
-        </td>
-      </tr>
-      <tr>
-        <td style="padding:28px;text-align:center;">
-          <p style="margin:0 0 18px;font-size:15px;line-height:1.5;color:#374151;">
-            Use this 6-digit code to sign in to your Dostify account. It expires in <strong>5 minutes</strong>.
-          </p>
-          <div style="margin:22px 0;">${digits}</div>
-          <p style="margin:20px 0 0;font-size:13px;color:#6b7280;line-height:1.5;">
-            Do not share this code with anyone. If you did not request this email, you can safely ignore it.
-          </p>
-        </td>
-      </tr>
-      <tr>
-        <td style="padding:14px 28px;background:#f9fafb;border-top:1px solid #e5e7eb;font-size:12px;color:#9ca3af;text-align:center;">
-          Dostify — Apne Log, Apni Duniya.
-        </td>
-      </tr>
-    </table>
-  </body>
-  </html>`;
+function buildOtpEmailHtml(otp) {
+  const safeOtp = String(otp).replace(/\D/g, '').slice(0, 6);
+  const cells = safeOtp
+    .split('')
+    .map(
+      (d) =>
+        `<td align="center" valign="middle" style="width:16.66%;height:50px;background:#13212a;border:1px solid #00a884;border-radius:10px;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:24px;font-weight:800;color:#e9edef;line-height:50px;mso-line-height-rule:exactly;">${d}</td>`
+    )
+    .join('');
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="supported-color-schemes" content="dark light" />
+  <title>Dostify Sign-In Code</title>
+</head>
+<body style="margin:0;padding:18px 10px;background:#070d11;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#e9edef;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:440px;margin:0 auto;background:#0b141a;border-radius:20px;border:1px solid #1d323c;overflow:hidden;">
+    <tr>
+      <td style="padding:26px 24px 20px;background:linear-gradient(135deg,#071419 0%,#0b2621 60%,#0a1e24 100%);border-bottom:1px solid #163330;text-align:center;">
+        <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin:0 auto;">
+          <tr>
+            <td align="center" style="padding-bottom:12px;">
+              <img src="${BRAND_LOGO_URL}" width="64" height="64" alt="Dostify" style="display:block;width:64px;height:64px;border-radius:16px;border:1px solid rgba(0,229,160,0.45);box-shadow:0 8px 24px rgba(0,168,132,0.35);object-fit:cover;background:#0b141a;color:#00e5a0;font-weight:800;font-size:20px;text-align:center;line-height:64px;" />
+            </td>
+          </tr>
+          <tr>
+            <td align="center">
+              <div style="font-size:24px;font-weight:800;letter-spacing:-0.02em;color:#ffffff;">Dostify</div>
+              <div style="margin-top:4px;font-size:12px;letter-spacing:0.06em;text-transform:uppercase;color:#34d399;font-weight:600;">Secure Sign-In Verification</div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:28px 18px 26px;text-align:center;background:#0b141a;">
+        <p style="margin:0 0 20px;font-size:14px;line-height:1.55;color:#aebac1;">
+          Enter this 6-digit verification code to sign in to Dostify.<br />
+          It expires in <strong style="color:#ffffff;">5 minutes</strong>.
+        </p>
+
+        <table role="presentation" width="100%" cellspacing="6" cellpadding="0" border="0" align="center" style="max-width:324px;margin:0 auto;table-layout:fixed;border-collapse:separate;">
+          <tr>${cells}</tr>
+        </table>
+
+        <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin:18px auto 0;">
+          <tr>
+            <td style="padding:7px 14px;background:#111b21;border:1px solid #222e35;border-radius:999px;font-size:12px;color:#8696a0;">
+              Plain code: <strong style="color:#00e5a0;font-family:'SFMono-Regular',Consolas,monospace;letter-spacing:0.14em;">${safeOtp}</strong>
+            </td>
+          </tr>
+        </table>
+
+        <p style="margin:22px 0 0;font-size:12px;line-height:1.5;color:#718591;">
+          Never share this code with anyone. If you didn’t request this sign-in, you can safely ignore this email.
+        </p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:14px 20px;background:#091015;border-top:1px solid #162229;text-align:center;font-size:11px;color:#5c6f7a;">
+        Dostify · Apne Log, Apni Duniya.
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
 }
 
 async function sendOtpEmail(toEmail, otp) {
