@@ -24,14 +24,16 @@ export {
   serverTimestamp, writeBatch, increment, arrayUnion, arrayRemove, Timestamp,
 };
 
-/* ---------- Firebase Web Config (public client config for dostify-fun) ---------- */
+/* ---------- Firebase Web Config (unified-outrider-5k4jk) ---------- */
 export const firebaseConfig = {
-  apiKey: 'AIzaSyAaqoZ8MyqMgOsfxBuKdVbvAAFqyXLZGmU',
-  authDomain: 'dostify-fun.firebaseapp.com',
-  projectId: 'dostify-fun',
-  messagingSenderId: '1018690360513',
-  appId: '1:1018690360513:web:d4375ca108282ae1113040',
-  measurementId: 'G-VH8N2RVPRB',
+  projectId: 'unified-outrider-5k4jk',
+  appId: '1:1096844459495:web:8070e66dacfc00dfb19142',
+  apiKey: 'AIzaSyDrm_FpLVawxOzPs96JZ8qSt6Qc5mOduzE',
+  authDomain: 'unified-outrider-5k4jk.firebaseapp.com',
+  firestoreDatabaseId: 'ai-studio-quickinsightsai-1a94fb78-c604-4d27-8932-f3e6534d2acc',
+  storageBucket: 'unified-outrider-5k4jk.firebasestorage.app',
+  messagingSenderId: '1096844459495',
+  measurementId: '',
 };
 
 /* ---------- Backend API URL & Optional FCM Web Push VAPID Key ---------- */
@@ -56,11 +58,15 @@ export const FCM_VAPID_KEY = '';
 /* ---------- Initialize Firebase Once ---------- */
 export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = initializeFirestore(app, {
-  localCache: persistentLocalCache({
-    tabManager: persistentMultipleTabManager(),
-  }),
-});
+export const db = initializeFirestore(
+  app,
+  {
+    localCache: persistentLocalCache({
+      tabManager: persistentMultipleTabManager(),
+    }),
+  },
+  firebaseConfig.firestoreDatabaseId,
+);
 
 /* ---------- Theme & Routing ---------- */
 export const getTheme = () => document.documentElement.dataset.theme || 'light';

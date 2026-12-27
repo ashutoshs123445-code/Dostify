@@ -18,16 +18,9 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 
-// Public client configuration for the existing dostify-fun Firebase project
-// (mirrors frontend/js/config.js so root app & GitHub Pages share one permanent database).
-export const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyAaqoZ8MyqMgOsfxBuKdVbvAAFqyXLZGmU',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'dostify-fun.firebaseapp.com',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'dostify-fun',
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '1018690360513',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:1018690360513:web:d4375ca108282ae1113040',
-  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || 'G-VH8N2RVPRB',
-};
+import firebaseConfig from '../../firebase-applet-config.json';
+
+export { firebaseConfig };
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
@@ -35,13 +28,17 @@ export const auth = getAuth(app);
 
 let firestoreInstance: Firestore;
 try {
-  firestoreInstance = initializeFirestore(app, {
-    localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager(),
-    }),
-  });
+  firestoreInstance = initializeFirestore(
+    app,
+    {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    },
+    firebaseConfig.firestoreDatabaseId,
+  );
 } catch {
-  firestoreInstance = getFirestore(app);
+  firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 }
 export const db = firestoreInstance;
 
