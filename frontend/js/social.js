@@ -332,13 +332,16 @@ export function FeedView({ profile }) {
   `;
 }
 
-/* ---------- Friends Tab (Discover Strictly by @username / Name) ---------- */
+/* ---------- Friends Tab (Exact @username Search Only — No Public Listing) ---------- */
 export function FriendsView({ profile }) {
   const [searchQ, setSearchQ] = useState('');
+  const [searching, setSearching] = useState(false);
   const [results, setResults] = useState(null);
   const [incoming, setIncoming] = useState(null);
-  const [outgoingIds, setOutgoingIds] = useState([]);
+  const [outgoing, setOutgoing] = useState(null);
   const [friends, setFriends] = useState(null);
+
+  const outgoingIds = (outgoing || []).map((u) => u.uid);
 
   const loadAll = async () => {
     try {
@@ -347,16 +350,18 @@ export function FriendsView({ profile }) {
         getDocs(query(collection(db, 'requests'), where('from', '==', profile.uid))),
         getDocs(query(collection(db, 'friendships'), where('members', 'array-contains', profile.uid))),
       ]);
-      setOutgoingIds(outSnap.docs.map((d) => d.data().to));
-      const [inUsers, frUsers] = await Promise.all([
+      const [inUsers, outUsers, frUsers] = await Promise.all([
         getUsers(inSnap.docs.map((d) => d.data().from)),
+        getUsers(outSnap.docs.map((d) => d.data().to)),
         getUsers(frSnap.docs.map((d) => d.data().members.find((m) => m !== profile.uid))),
       ]);
       setIncoming(inUsers.filter(Boolean));
+      setOutgoing(outUsers.filter(Boolean));
       setFriends(frUsers.filter(Boolean));
     } catch (e) {
       toast(errText(e), true);
       setIncoming([]);
+      setOutgoing([]);
       setFriends([]);
     }
   };
@@ -366,15 +371,29 @@ export function FriendsView({ profile }) {
   const search = async (e) => {
     e.preventDefault();
     const s = searchQ.trim().toLowerCase().replace(/^@/, '');
-    if (!s) return;
+    if (!/^[a-z0-9_]{3,20}$/.test(s)) {
+      toast('Enter an exact username (3–20 letters, numbers, or _).', true);
+      return;
+    }
+    setSearching(true);
     try {
-      const snap = await getDocs(
-        query(collection(db, 'users'), where('username', '>=', s), where('username', '<=', s + '\uf8ff'), limit(12))
-      );
-      setResults(snap.docs.map((d) => d.data()).filter((u) => u.uid !== profile.uid));
+      const unameSnap = await getDoc(doc(db, 'usernames', s));
+      if (!unameSnap.exists()) {
+        setResults([]);
+      } else {
+        const targetUid = unameSnap.data()?.uid;
+        if (!targetUid || targetUid === profile.uid) {
+          setResults([]);
+        } else {
+          const found = await getUser(targetUid, true);
+          setResults(found ? [found] : []);
+        }
+      }
     } catch (err) {
       toast(errText(err), true);
+      setResults([]);
     }
+    setSearching(false);
   };
 
   const sendRequest = async (u) => {
@@ -386,6 +405,14 @@ export function FriendsView({ profile }) {
       });
       sendPushNotify({ type: 'friend_request', recipientUid: u.uid });
       toast(`Friend request sent to @${u.username}`);
+      await loadAll();
+    } catch (e) { toast(errText(e), true); }
+  };
+
+  const cancelRequest = async (u) => {
+    try {
+      await deleteDoc(doc(db, 'requests', `${profile.uid}_${u.uid}`));
+      toast(`Cancelled request to @${u.username}`);
       await loadAll();
     } catch (e) { toast(errText(e), true); }
   };
@@ -434,9 +461,9 @@ export function FriendsView({ profile }) {
       return html`<button class="btn pri sm" onClick=${() => acceptRequest(u)}>Accept</button>`;
     }
     if (outgoingIds.includes(u.uid)) {
-      return html`<button class="btn ghost sm" disabled>Requested</button>`;
+      return html`<button class="btn ghost sm" onClick=${() => cancelRequest(u)}>Requested</button>`;
     }
-    return html`<button class="btn pri sm" onClick=${() => sendRequest(u)}>Add friend</button>`;
+    return html`<button class="btn pri sm" onClick=${() => sendRequest(u)}>Send request</button>`;
   };
 
   return html`
@@ -449,17 +476,19 @@ export function FriendsView({ profile }) {
         <form class="panel row" onSubmit=${search}>
           <div class="search-box sp">
             ${Icon('search', 16)}
-            <input placeholder="Search classmates by @username"
+            <input placeholder="Enter exact @username to find user"
               value=${searchQ} onInput=${(e) => setSearchQ(e.target.value)} />
           </div>
-          <button type="submit" class="btn pri sm">Search</button>
+          <button type="submit" class="btn pri sm" disabled=${searching}>
+            ${searching ? 'Finding…' : 'Search'}
+          </button>
         </form>
 
         ${results !== null && html`
           <div class="panel">
-            <div class="field-label" style="margin-bottom:6px">Search results</div>
+            <div class="field-label" style="margin-bottom:6px">Exact match</div>
             ${results.length === 0
-              ? html`<p class="mut">No users found matching "${searchQ}".</p>`
+              ? html`<p class="mut">No user found with exact username "@${searchQ.trim().replace(/^@/, '')}".</p>`
               : results.map((u) => html`
                 <div class="user-row" key=${u.uid}>
                   <${Avatar} name=${u.name} photo=${u.photo} size=${42} online=${Boolean(u.online)} />
@@ -490,14 +519,30 @@ export function FriendsView({ profile }) {
             `)}
         </div>
 
+        ${outgoing && outgoing.length > 0 && html`
+          <div class="panel">
+            <div class="field-label" style="margin-bottom:6px">Sent requests (${outgoing.length})</div>
+            ${outgoing.map((u) => html`
+              <div class="user-row" key=${u.uid}>
+                <${Avatar} name=${u.name} photo=${u.photo} size=${42} />
+                <a href=${'#/profile/' + u.username} class="sp">
+                  <div style="font-weight:600">${u.name}</div>
+                  <div class="mut ell">@${u.username}</div>
+                </a>
+                <button class="btn ghost sm" onClick=${() => cancelRequest(u)}>Cancel</button>
+              </div>
+            `)}
+          </div>
+        `}
+
         <div class="panel">
           <div class="field-label" style="margin-bottom:6px">Your friends (${friends?.length || 0})</div>
           ${friends === null ? html`<${Skeleton} lines=${3} />`
             : friends.length === 0 ? html`
               <div class="empty-state" style="padding:24px 12px">
                 <div class="empty-icon">${Icon('users', 22)}</div>
-                <h3>Find your campus circle</h3>
-                <p>Search by username above to send a friend request and start chatting.</p>
+                <h3>Private by default</h3>
+                <p>No public suggestions are shown. Search an exact @username above to send a request.</p>
               </div>
             ` : friends.map((u) => html`
               <div class="user-row" key=${u.uid}>
@@ -521,6 +566,7 @@ export function FriendsView({ profile }) {
 /* ---------- Profile Tab ---------- */
 export function ProfileView({ profile, setProfile, username, theme, onToggleTheme }) {
   const [user, setUser] = useState(undefined);
+  const [relState, setRelState] = useState('none'); // 'friend' | 'incoming' | 'outgoing' | 'none'
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({});
   const [photoFile, setPhotoFile] = useState(null);
@@ -528,14 +574,33 @@ export function ProfileView({ profile, setProfile, username, theme, onToggleThem
   const [busy, setBusy] = useState(false);
   const mine = username === profile.username;
 
+  const refreshRelation = async (targetUid) => {
+    if (!targetUid || targetUid === profile.uid) { setRelState('none'); return; }
+    try {
+      const [frSnap, inSnap, outSnap] = await Promise.all([
+        getDoc(doc(db, 'friendships', pairId(profile.uid, targetUid))),
+        getDoc(doc(db, 'requests', `${targetUid}_${profile.uid}`)),
+        getDoc(doc(db, 'requests', `${profile.uid}_${targetUid}`)),
+      ]);
+      if (frSnap.exists()) setRelState('friend');
+      else if (inSnap.exists()) setRelState('incoming');
+      else if (outSnap.exists()) setRelState('outgoing');
+      else setRelState('none');
+    } catch {
+      setRelState('none');
+    }
+  };
+
   useEffect(() => {
-    if (mine) { setUser(profile); return; }
+    if (mine) { setUser(profile); setRelState('none'); return; }
     setUser(undefined);
     (async () => {
       try {
         const snap = await getDoc(doc(db, 'usernames', String(username || '').toLowerCase()));
         if (!snap.exists()) { setUser(null); return; }
-        setUser(await getUser(snap.data().uid, true));
+        const targetUid = snap.data().uid;
+        const [u] = await Promise.all([getUser(targetUid, true), refreshRelation(targetUid)]);
+        setUser(u);
       } catch (e) {
         toast(errText(e), true);
         setUser(null);
@@ -683,7 +748,42 @@ export function ProfileView({ profile, setProfile, username, theme, onToggleThem
                 </div>
                 ${mine
                   ? html`<button class="btn ghost sm" onClick=${startEdit}>${Icon('edit', 15)} Edit profile</button>`
-                  : html`<button class="btn pri sm" onClick=${() => openDirectChat(profile.uid, user.uid)}>Message</button>`}
+                  : relState === 'friend'
+                    ? html`<button class="btn pri sm" onClick=${() => openDirectChat(profile.uid, user.uid)}>Message</button>`
+                    : relState === 'incoming'
+                      ? html`<button class="btn pri sm" onClick=${async () => {
+                          try {
+                            const batch = writeBatch(db);
+                            batch.set(doc(db, 'friendships', pairId(profile.uid, user.uid)), {
+                              members: [profile.uid, user.uid],
+                              createdAt: serverTimestamp(),
+                            });
+                            batch.delete(doc(db, 'requests', `${user.uid}_${profile.uid}`));
+                            await batch.commit();
+                            setRelState('friend');
+                            toast(`You and ${user.name} are now friends!`);
+                          } catch (e) { toast(errText(e), true); }
+                        }}>Accept request</button>`
+                      : relState === 'outgoing'
+                        ? html`<button class="btn ghost sm" onClick=${async () => {
+                            try {
+                              await deleteDoc(doc(db, 'requests', `${profile.uid}_${user.uid}`));
+                              setRelState('none');
+                              toast(`Cancelled request to @${user.username}`);
+                            } catch (e) { toast(errText(e), true); }
+                          }}>Requested</button>`
+                        : html`<button class="btn pri sm" onClick=${async () => {
+                            try {
+                              await setDoc(doc(db, 'requests', `${profile.uid}_${user.uid}`), {
+                                from: profile.uid,
+                                to: user.uid,
+                                createdAt: serverTimestamp(),
+                              });
+                              sendPushNotify({ type: 'friend_request', recipientUid: user.uid });
+                              setRelState('outgoing');
+                              toast(`Friend request sent to @${user.username}`);
+                            } catch (e) { toast(errText(e), true); }
+                          }}>Send request</button>`}
               </div>
 
               ${(user.about || user.bio) && html`

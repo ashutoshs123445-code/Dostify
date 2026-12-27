@@ -1,14 +1,76 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell, BellOff, Calendar, Camera, Check, CheckCheck, ChevronLeft,
-  CircleDashed, Copy, Download, Edit3, Heart, Image as ImageIcon, Lock,
+  CircleDashed, Copy, Download, Edit3, Heart, Lock,
   MessageCircle, MessageSquarePlus, Mic, Moon, MoreVertical, Paperclip, Pause,
   Phone, PhoneCall, PhoneIncoming, PhoneMissed, PhoneOutgoing, Pin, Play, Plus,
-  Reply, Search, Send, Settings, Smile, Star, Sun, Trash2, UserPlus, Users,
+  Reply, Search, Send, Settings, Smile, Star, Sun, Trash2, UserCheck, UserPlus, Users,
   Video, WifiOff, X,
 } from 'lucide-react';
 import { CallOverlay, IncomingCallCard } from './components/CallOverlay';
 import { SettingsView } from './components/SettingsView';
+import { compressImageToAvatarDataUrl } from './lib/avatar';
+import {
+  auth,
+  friendlyFirebaseError,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithCustomToken,
+  signInWithPopup,
+  signOut,
+  testConnection,
+} from './lib/firebase';
+import {
+  acceptFriendRequest,
+  addStarredToFirestore,
+  cancelFriendRequest,
+  clearChatUnread,
+  createBroadcastDoc,
+  createCommunityDoc,
+  createEventDoc,
+  createGroupChatDoc,
+  createOrUpdateUserProfile,
+  createPostToFirestore,
+  createScheduledCallDoc,
+  declineFriendRequest,
+  deleteBroadcastDoc,
+  deleteEventDoc,
+  editChatMessageDoc,
+  ensureDirectChat,
+  fetchOwnProfile,
+  loadSettingsFromFirestore,
+  logCallToFirestore,
+  lookupExactUserByUsername,
+  postStatusToFirestore,
+  removeFriendship,
+  removeStarredFromFirestore,
+  removeUserAvatar,
+  saveSettingsToFirestore,
+  saveUserAvatar,
+  sendChatMessageDoc,
+  sendFriendRequest,
+  setPresenceOnline,
+  softDeleteChatMessageDoc,
+  subscribeBroadcasts,
+  subscribeCalls,
+  subscribeChatMessages,
+  subscribeChats,
+  subscribeCommunities,
+  subscribeEvents,
+  subscribeFriends,
+  subscribeIncomingRequests,
+  subscribeOutgoingRequests,
+  subscribePosts,
+  subscribeScheduledCalls,
+  subscribeStarred,
+  subscribeStatuses,
+  toggleCommunityMember,
+  toggleEventRsvpDoc,
+  togglePostLike,
+  toggleReactionDoc,
+  updateBroadcastSentDoc,
+  type FriendRequestEntry,
+} from './lib/firestoreStore';
 import {
   checkForAppUpdate,
   enableBackgroundPush,
@@ -74,24 +136,40 @@ function getUrlParams() {
 function AvatarCircle({
   name,
   hue,
+  photoUrl,
   size = 44,
   online = false,
 }: {
   name: string;
   hue: number;
+  photoUrl?: string;
   size?: number;
   online?: boolean;
 }) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    setBroken(false);
+  }, [photoUrl]);
   const initial = (name.trim()[0] || '?').toUpperCase();
   const bg = AVATAR_SWATCHES[Math.abs(Math.round(hue)) % AVATAR_SWATCHES.length];
+  const showImg = Boolean(photoUrl && !broken);
   return (
     <span className="relative inline-flex shrink-0" style={{ width: size, height: size }}>
-      <span
-        className="flex h-full w-full items-center justify-center rounded-full font-semibold text-white select-none"
-        style={{ fontSize: Math.round(size * 0.4), backgroundColor: bg }}
-      >
-        {initial}
-      </span>
+      {showImg ? (
+        <img
+          src={photoUrl}
+          alt={name || 'DP'}
+          onError={() => setBroken(true)}
+          className="h-full w-full rounded-full object-cover select-none"
+        />
+      ) : (
+        <span
+          className="flex h-full w-full items-center justify-center rounded-full font-semibold text-white select-none"
+          style={{ fontSize: Math.round(size * 0.4), backgroundColor: bg }}
+        >
+          {initial}
+        </span>
+      )}
       {online && (
         <span className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#00a884] dark:border-[#0b141a]" />
       )}
@@ -165,17 +243,22 @@ export default function App() {
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
-  // Auth state (Bearer token kept strictly in React memory)
+  // Permanent Firebase Auth + Firestore state
   const [authToken, setAuthToken] = useState('');
+  const [authReady, setAuthReady] = useState(false);
+  const [fbUid, setFbUid] = useState('');
+  const [fbEmail, setFbEmail] = useState('');
+  const [fbPhoto, setFbPhoto] = useState('');
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
 
-  // Brevo Gmail 6-digit OTP state
+  // Brevo Gmail 6-digit OTP state + Google Sign-In
   const [otpStep, setOtpStep] = useState<'email' | 'otp'>('email');
   const [emailInput, setEmailInput] = useState('');
   const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
   const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const [authBusy, setAuthBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authInfo, setAuthInfo] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
@@ -184,8 +267,10 @@ export default function App() {
   const [profileName, setProfileName] = useState('');
   const [profileUsername, setProfileUsername] = useState('');
   const [profileAbout, setProfileAbout] = useState('Hey there! I am using Dostify.');
+  const [onboardingDpDataUrl, setOnboardingDpDataUrl] = useState('');
   const [profileError, setProfileError] = useState('');
   const [profileSaving, setProfileSaving] = useState(false);
+  const onboardingDpInputRef = useRef<HTMLInputElement | null>(null);
 
   // Push Notifications
   const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>(
@@ -197,7 +282,7 @@ export default function App() {
   // Settings
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
 
-  // Real data stores (zero dummy data)
+  // Real data stores (ZERO dummy data, permanently synced with Firestore dostify-fun)
   const [rtcConfig, setRtcConfig] = useState<RtcConfigResponse | null>(null);
   const [chats, setChats] = useState<ChatThread[]>([]);
   const [activeId, setActiveId] = useState('');
@@ -214,6 +299,16 @@ export default function App() {
   const [typingPeer, setTypingPeer] = useState<string | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
+  // Instagram-style Exact User ID Search + Requests (ZERO random suggestions!)
+  const [exactLookupQuery, setExactLookupQuery] = useState('');
+  const [exactLookupBusy, setExactLookupBusy] = useState(false);
+  const [exactLookupAttempted, setExactLookupAttempted] = useState(false);
+  const [exactLookupResult, setExactLookupResult] = useState<DirectoryUser | null>(null);
+  const [exactLookupError, setExactLookupError] = useState('');
+  const [incomingRequests, setIncomingRequests] = useState<FriendRequestEntry[]>([]);
+  const [outgoingRequests, setOutgoingRequests] = useState<FriendRequestEntry[]>([]);
+  const [friends, setFriends] = useState<DirectoryUser[]>([]);
+
   // Menus & Modals
   const [showOverflowMenu, setShowOverflowMenu] = useState(false);
   const [showChatMenu, setShowChatMenu] = useState(false);
@@ -223,8 +318,6 @@ export default function App() {
   const [showScheduleCallModal, setShowScheduleCallModal] = useState(false);
   const [showJoinRoomModal, setShowJoinRoomModal] = useState(false);
   const [showIOSInstallModal, setShowIOSInstallModal] = useState(false);
-  const [directoryQuery, setDirectoryQuery] = useState('');
-  const [directoryUsers, setDirectoryUsers] = useState<DirectoryUser[]>([]);
   const [groupNameInput, setGroupNameInput] = useState('');
   const [selectedGroupMembers, setSelectedGroupMembers] = useState<string[]>([]);
   const [communityNameInput, setCommunityNameInput] = useState('');
@@ -316,6 +409,56 @@ export default function App() {
   useEffect(() => {
     fetchRtcConfig().then(setRtcConfig);
     void registerDostifyServiceWorker();
+    void testConnection();
+  }, []);
+
+  // Listen permanently to Firebase Auth state (survives reloads, restarts & code pushes!)
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setFbUid('');
+        setFbEmail('');
+        setFbPhoto('');
+        setCurrentUser(null);
+        setNeedsOnboarding(false);
+        setAuthReady(true);
+        return;
+      }
+      setFbUid(fbUser.uid);
+      setFbEmail(fbUser.email || '');
+      setFbPhoto(fbUser.photoURL || '');
+      try {
+        const profile = await fetchOwnProfile(fbUser.uid, fbUser.email || '');
+        if (profile) {
+          setCurrentUser(profile);
+          setProfileName(profile.name);
+          setProfileUsername(profile.username);
+          setProfileAbout(profile.about);
+          setNeedsOnboarding(false);
+          void setPresenceOnline(fbUser.uid, true);
+          const savedSettings = await loadSettingsFromFirestore(fbUser.uid);
+          setSettings(savedSettings);
+        } else {
+          setCurrentUser({
+            id: fbUser.uid,
+            email: fbUser.email || '',
+            name: fbUser.displayName || '',
+            username: '',
+            about: 'Hey there! I am using Dostify.',
+            photoUrl: fbUser.photoURL || undefined,
+            avatarHue: 1,
+          });
+          setProfileName(fbUser.displayName || '');
+          setProfileUsername('');
+          setNeedsOnboarding(true);
+        }
+      } catch (err) {
+        setAuthError(friendlyFirebaseError(err));
+      } finally {
+        setAuthReady(true);
+      }
+    });
+    return () => unsub();
   }, []);
 
   useEffect(() => {
@@ -343,169 +486,65 @@ export default function App() {
     return () => navigator.serviceWorker.removeEventListener('message', handler);
   }, []);
 
-  // Loaders
-  const loadChats = useCallback(async () => {
-    if (!authToken) return;
-    try {
-      const r = await apiFetch('/api/chats');
-      if (!r.ok) return;
-      const data = (await r.json()) as {
-        chats?: Array<{
-          id: string;
-          type: 'direct' | 'group';
-          name: string;
-          username?: string;
-          otherUserId?: string;
-          online?: boolean;
-          lastSeen?: number;
-          memberCount?: number;
-          members?: string[];
-          lastMessage?: string;
-          lastTime?: string;
-          avatarHue?: number;
-        }>;
-      };
-      if (!Array.isArray(data.chats)) return;
-      setChats((prev) => {
-        const prevMap = new Map(prev.map((c) => [c.id, c]));
-        return data.chats!.map((c) => {
-          const existing = prevMap.get(c.id);
-          return {
-            id: c.id,
-            type: c.type,
-            name: c.name,
-            username: c.username,
-            otherUserId: c.otherUserId,
-            online: c.online,
-            lastSeen: c.lastSeen,
-            memberCount: c.memberCount,
-            members: c.members,
-            unread: existing?.unread || 0,
-            lastMessage: c.lastMessage || existing?.lastMessage || '',
-            lastTime: c.lastTime || existing?.lastTime || '',
-            hue: c.avatarHue ?? 1,
-            messages: existing?.messages || [],
-          };
-        });
-      });
-    } catch {
-      // Transient
-    }
-  }, [authToken, apiFetch]);
-
-  const loadDirectory = useCallback(async (q = '') => {
-    if (!authToken) return;
-    try {
-      const r = await apiFetch(`/api/users/search?q=${encodeURIComponent(q)}`);
-      if (!r.ok) return;
-      const d = (await r.json()) as { users?: DirectoryUser[] };
-      if (Array.isArray(d.users)) setDirectoryUsers(d.users);
-    } catch {
-      // Ignore
-    }
-  }, [authToken, apiFetch]);
-
-  const loadCalls = useCallback(async () => {
-    try {
-      const r = await apiFetch('/api/calls');
-      if (r.ok) {
-        const d = (await r.json()) as { calls?: CallLogEntry[] };
-        if (Array.isArray(d.calls)) setCallLogs(d.calls);
-      }
-      if (authToken) {
-        const sr = await apiFetch('/api/scheduled-calls');
-        if (sr.ok) {
-          const sd = (await sr.json()) as { scheduledCalls?: ScheduledCallItem[] };
-          if (Array.isArray(sd.scheduledCalls)) setScheduledCalls(sd.scheduledCalls);
-        }
-      }
-    } catch {
-      // Ignore
-    }
-  }, [apiFetch, authToken]);
-
-  const loadUpdates = useCallback(async () => {
-    try {
-      const [sRes, pRes] = await Promise.all([apiFetch('/api/statuses'), apiFetch('/api/posts')]);
-      if (sRes.ok) {
-        const sd = (await sRes.json()) as { statuses?: StatusItem[] };
-        if (Array.isArray(sd.statuses)) setStatuses(sd.statuses);
-      }
-      if (pRes.ok) {
-        const pd = (await pRes.json()) as { posts?: FeedPost[] };
-        if (Array.isArray(pd.posts)) setPosts(pd.posts);
-      }
-    } catch {
-      // Ignore
-    }
-  }, [apiFetch]);
-
-  const loadExtras = useCallback(async () => {
-    if (!authToken) return;
-    try {
-      const [cRes, eRes, bRes, stRes, setRes, devRes] = await Promise.all([
-        apiFetch('/api/communities'),
-        apiFetch('/api/events'),
-        apiFetch('/api/broadcasts'),
-        apiFetch('/api/starred'),
-        apiFetch('/api/settings'),
-        apiFetch('/api/devices'),
-      ]);
-      if (cRes.ok) setCommunities(((await cRes.json()) as { communities?: CommunityItem[] }).communities || []);
-      if (eRes.ok) setEvents(((await eRes.json()) as { events?: EventItem[] }).events || []);
-      if (bRes.ok) setBroadcasts(((await bRes.json()) as { broadcasts?: BroadcastItem[] }).broadcasts || []);
-      if (stRes.ok) setStarred(((await stRes.json()) as { items?: StarredItem[] }).items || []);
-      if (setRes.ok) {
-        const sd = (await setRes.json()) as { settings?: UserSettings };
-        if (sd.settings) setSettings(sd.settings);
-      }
-      if (devRes.ok) {
-        const dd = (await devRes.json()) as { devices?: DeviceSession[]; pushCount?: number };
-        setDevices(dd.devices || []);
-        setPushCount(dd.pushCount || 0);
-      }
-    } catch {
-      // Ignore
-    }
-  }, [authToken, apiFetch]);
-
+  // Permanent live Firestore subscriptions (NEVER wiped on logout/restart/push)
   useEffect(() => {
-    if (!currentUser || needsOnboarding) return;
-    void loadChats();
-    void loadDirectory('');
-    void loadCalls();
-    void loadUpdates();
-    void loadExtras();
+    if (!fbUid || !currentUser || needsOnboarding) return;
+    const unsubs = [
+      subscribeChats(fbUid, (rows) => {
+        setChats((prev) => {
+          const prevMap = new Map(prev.map((c) => [c.id, c]));
+          return rows.map((r) => ({
+            ...r,
+            messages: prevMap.get(r.id)?.messages || [],
+          }));
+        });
+      }),
+      subscribeIncomingRequests(fbUid, setIncomingRequests),
+      subscribeOutgoingRequests(fbUid, setOutgoingRequests),
+      subscribeFriends(fbUid, setFriends),
+      subscribeCalls(fbUid, setCallLogs),
+      subscribeStatuses(setStatuses),
+      subscribePosts(fbUid, setPosts),
+      subscribeCommunities(setCommunities),
+      subscribeEvents(setEvents),
+      subscribeBroadcasts(fbUid, setBroadcasts),
+      subscribeScheduledCalls(fbUid, setScheduledCalls),
+      subscribeStarred(fbUid, setStarred),
+    ];
 
-    // Auto-subscribe if user already granted Notification permission
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted' && authToken) {
-      void enableBackgroundPush(authToken).then(() => void loadExtras());
-    }
+    setDevices([
+      {
+        id: 'current-browser',
+        device: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 70) : 'Web browser',
+        createdAt: Date.now(),
+        lastActiveAt: Date.now(),
+      },
+    ]);
 
     if (urlParams.room) {
-      setChats((prev) =>
-        prev.some((c) => c.id === urlParams.room)
-          ? prev
-          : [
-              { id: urlParams.room!, type: 'group', name: urlParams.room!, unread: 0, lastMessage: '', lastTime: '', hue: 0, messages: [] },
-              ...prev,
-            ],
-      );
       setActiveId(urlParams.room);
       setMobileChatOpen(true);
     }
-  }, [currentUser, needsOnboarding, authToken, urlParams.room, loadChats, loadDirectory, loadCalls, loadUpdates, loadExtras]);
+
+    const handleBeforeUnload = () => {
+      void setPresenceOnline(fbUid, false);
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      unsubs.forEach((u) => u());
+    };
+  }, [fbUid, currentUser?.id, needsOnboarding, urlParams.room]);
 
   const updateSettings = async (patch: Partial<UserSettings>) => {
-    setSettings((prev) => ({ ...prev, ...patch }));
+    const next = { ...settings, ...patch };
+    setSettings(next);
+    if (!fbUid) return;
     try {
-      const r = await apiFetch('/api/settings', { method: 'PATCH', body: JSON.stringify(patch) });
-      if (r.ok) {
-        const d = (await r.json()) as { settings?: UserSettings };
-        if (d.settings) setSettings(d.settings);
-      }
-    } catch {
-      showToast('Could not save setting.');
+      await saveSettingsToFirestore(fbUid, next);
+    } catch (err) {
+      showToast(friendlyFirebaseError(err));
     }
   };
 
@@ -513,8 +552,8 @@ export default function App() {
     const res = await enableBackgroundPush(authToken);
     if (typeof window !== 'undefined' && 'Notification' in window) setPushPermission(Notification.permission);
     if (res.ok) {
+      setPushCount((n) => Math.max(1, n));
       showToast('Background call & message alerts enabled.');
-      await loadExtras();
     } else {
       showToast(res.error || 'Could not enable notifications.');
     }
@@ -589,6 +628,18 @@ export default function App() {
     }
   };
 
+  const handleGoogleSignIn = async () => {
+    setAuthError('');
+    setGoogleBusy(true);
+    try {
+      await signInWithPopup(auth, new GoogleAuthProvider());
+    } catch (err) {
+      setAuthError(friendlyFirebaseError(err));
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
@@ -602,20 +653,21 @@ export default function App() {
       const d = (await r.json().catch(() => ({}))) as {
         error?: string;
         token?: string;
+        customToken?: string;
         user?: AuthUser;
         needsOnboarding?: boolean;
       };
-      if (!r.ok || !d.token || !d.user) {
+      if (!r.ok) {
         setAuthError(d.error || 'Invalid verification code.');
         return;
       }
-      setAuthToken(d.token);
-      setCurrentUser(d.user);
-      setProfileName(d.user.name || '');
-      setProfileUsername(d.user.username || '');
-      setProfileAbout(d.user.about || 'Hey there! I am using Dostify.');
-      setNeedsOnboarding(Boolean(d.needsOnboarding));
-      setOtpDigits(['', '', '', '', '', '']);
+      if (d.customToken) {
+        await signInWithCustomToken(auth, d.customToken);
+        setOtpDigits(['', '', '', '', '', '']);
+        return;
+      }
+      if (d.token) setAuthToken(d.token);
+      setAuthInfo('Gmail verified! Tap "Continue with Google" below once to sync permanently with Firestore.');
     } catch {
       setAuthError('Verification failed. Please try again.');
     } finally {
@@ -624,15 +676,52 @@ export default function App() {
   };
 
   const saveProfileRequest = async (name: string, username: string, about: string): Promise<string | null> => {
+    if (!fbUid) return 'Please sign in first.';
     try {
-      const r = await apiFetch('/api/users/profile', { method: 'POST', body: JSON.stringify({ name, username, about }) });
-      const d = (await r.json().catch(() => ({}))) as { error?: string; user?: AuthUser };
-      if (!r.ok || !d.user) return d.error || 'Could not save profile.';
-      setCurrentUser(d.user);
+      const saved = await createOrUpdateUserProfile({
+        uid: fbUid,
+        email: fbEmail || currentUser?.email || '',
+        name,
+        username,
+        about,
+        photoUrl: fbPhoto || currentUser?.photoUrl,
+        isNew: needsOnboarding,
+      });
+      if (needsOnboarding && onboardingDpDataUrl) {
+        await saveUserAvatar(fbUid, onboardingDpDataUrl);
+        saved.photoUrl = onboardingDpDataUrl;
+        setOnboardingDpDataUrl('');
+      } else if (currentUser?.photoUrl && !needsOnboarding) {
+        saved.photoUrl = currentUser.photoUrl;
+      }
+      setCurrentUser(saved);
       setNeedsOnboarding(false);
       return null;
-    } catch {
-      return 'Network error. Please try again.';
+    } catch (err) {
+      return friendlyFirebaseError(err);
+    }
+  };
+
+  const handleUploadAvatar = async (file: File): Promise<string | null> => {
+    if (!fbUid) return 'Please sign in first.';
+    try {
+      const dataUrl = await compressImageToAvatarDataUrl(file);
+      await saveUserAvatar(fbUid, dataUrl);
+      setCurrentUser((prev) => (prev ? { ...prev, photoUrl: dataUrl } : prev));
+      return null;
+    } catch (err) {
+      return friendlyFirebaseError(err);
+    }
+  };
+
+  const handleRemoveAvatar = async (): Promise<string | null> => {
+    if (!fbUid) return 'Please sign in first.';
+    try {
+      await removeUserAvatar(fbUid);
+      setCurrentUser((prev) => (prev ? { ...prev, photoUrl: undefined } : prev));
+      return null;
+    } catch (err) {
+      return friendlyFirebaseError(err);
     }
   };
 
@@ -647,18 +736,28 @@ export default function App() {
     );
     setProfileSaving(false);
     if (err) setProfileError(err);
-    else showToast('Welcome to Dostify!');
+    else showToast('Welcome to Dostify! Your data is saved permanently.');
   };
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
     cleanupCall();
     wsRef.current?.close();
     wsRef.current = null;
+    if (fbUid) {
+      await setPresenceOnline(fbUid, false);
+    }
+    await signOut(auth).catch(() => {});
     setAuthToken('');
     setCurrentUser(null);
     setNeedsOnboarding(false);
     setChats([]);
     setActiveId('');
+    setIncomingRequests([]);
+    setOutgoingRequests([]);
+    setFriends([]);
+    setExactLookupResult(null);
+    setExactLookupAttempted(false);
+    setExactLookupQuery('');
     setOtpStep('email');
     setOtpDigits(['', '', '', '', '', '']);
     setAuthError('');
@@ -675,14 +774,26 @@ export default function App() {
 
   const persistCallLog = useCallback(
     async (payload: { roomId: string; peerName: string; kind: CallKind; direction: 'in' | 'out' | 'missed'; durationSec: number }) => {
-      try {
-        await apiFetch('/api/calls', { method: 'POST', body: JSON.stringify(payload) });
-        await loadCalls();
-      } catch {
-        // Non-fatal
-      }
+      if (!fbUid || !currentUser) return;
+      const chat = chats.find((c) => c.id === payload.roomId);
+      const members = chat?.members && chat.members.length >= 2 ? chat.members : [];
+      if (members.length < 2) return;
+      const calleeUid = members.find((m) => m !== fbUid) || fbUid;
+      await logCallToFirestore({
+        callerUid: fbUid,
+        callerName: currentUser.name || currentUser.username,
+        calleeUid,
+        calleeName: payload.peerName,
+        memberUids: members,
+        chatId: payload.roomId,
+        chatType: chat?.type || 'direct',
+        kind: payload.kind,
+        status: payload.direction === 'missed' ? 'missed' : 'ended',
+        roomName: payload.roomId,
+        durationSec: payload.durationSec,
+      });
     },
-    [apiFetch, loadCalls],
+    [fbUid, currentUser, chats],
   );
 
   const getOrCreateEngine = useCallback(() => {
@@ -734,47 +845,15 @@ export default function App() {
     [persistCallLog],
   );
 
-  // Room history
+  // Live Firestore message history for active chat
   useEffect(() => {
-    if (!activeId || !currentUser || needsOnboarding) return;
-    let cancelled = false;
-    apiFetch(`/api/rooms/${encodeURIComponent(activeId)}/messages`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then(
-        (
-          data: {
-            messages?: Array<{
-              id: string;
-              senderId: string;
-              senderName: string;
-              text: string;
-              time: string;
-              type?: 'text' | 'audio' | 'image' | 'call';
-              replyPreview?: string;
-              reactions?: Record<string, string[]>;
-            }>;
-          } | null,
-        ) => {
-          if (cancelled || !data?.messages) return;
-          const mapped: Msg[] = data.messages.map((m) => ({
-            id: m.id,
-            sender: m.senderId === currentUser.id ? 'me' : 'other',
-            senderId: m.senderId,
-            senderName: m.senderName,
-            text: m.text,
-            time: m.time,
-            type: m.type || 'text',
-            replyPreview: m.replyPreview,
-            reactions: m.reactions ? Object.keys(m.reactions) : [],
-          }));
-          setChats((prev) => prev.map((c) => (c.id === activeId ? { ...c, messages: mapped, unread: 0 } : c)));
-        },
-      )
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [activeId, currentUser, needsOnboarding, apiFetch]);
+    if (!activeId || !fbUid || needsOnboarding) return;
+    void clearChatUnread(activeId, fbUid);
+    const unsub = subscribeChatMessages(activeId, fbUid, (msgs) => {
+      setChats((prev) => prev.map((c) => (c.id === activeId ? { ...c, messages: msgs, unread: 0 } : c)));
+    });
+    return () => unsub();
+  }, [activeId, fbUid, needsOnboarding]);
 
   // WebSocket signaling
   useEffect(() => {
@@ -1165,95 +1244,79 @@ export default function App() {
     cleanupCall(dir);
   };
 
-  // Messaging + Edit / Delete / React / Star
+  // Messaging + Edit / Delete / React / Star (permanently persisted in Firestore)
   const sendMessage = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const text = draft.trim();
-    if (!text || !activeChat || !currentUser) return;
+    if (!text || !activeChat || !currentUser || !fbUid) return;
 
     if (editingMsg) {
       const msgId = editingMsg.id;
-      setChats((prev) => prev.map((c) => (c.id !== activeChat.id ? c : { ...c, messages: c.messages.map((m) => (m.id === msgId ? { ...m, text, edited: true } : m)) })));
       setDraft('');
       setEditingMsg(null);
-      await apiFetch(`/api/rooms/${encodeURIComponent(activeChat.id)}/messages/${encodeURIComponent(msgId)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ text }),
-      }).catch(() => {});
+      try {
+        await editChatMessageDoc(activeChat.id, msgId, text);
+      } catch (err) {
+        showToast(friendlyFirebaseError(err));
+      }
       return;
     }
 
-    const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const id = `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const msg: Msg = {
-      id,
-      sender: 'me',
-      senderId: currentUser.id,
-      senderName: currentUser.name || currentUser.username,
-      text,
-      time: now,
-      replyPreview: replyTo?.text,
-    };
-    setChats((prev) => prev.map((c) => (c.id === activeChat.id ? { ...c, lastMessage: text, lastTime: now, messages: [...c.messages, msg] } : c)));
-    sendSignal({ type: 'chat-message', id, text, replyPreview: replyTo?.text || '' });
-    sendSignal({ type: 'chat-typing', active: false });
+    const curReply = replyTo;
     setDraft('');
     setReplyTo(null);
     setShowEmoji(false);
+    sendSignal({ type: 'chat-typing', active: false });
+    try {
+      await sendChatMessageDoc({
+        chatId: activeChat.id,
+        senderId: fbUid,
+        senderName: currentUser.name || currentUser.username,
+        text,
+        replyTo: curReply,
+        chatMembers: activeChat.members || [fbUid],
+      });
+    } catch (err) {
+      showToast(friendlyFirebaseError(err));
+    }
   };
 
   const deleteMessage = async (msgId: string) => {
     if (!activeChat) return;
-    setChats((prev) => prev.map((c) => (c.id !== activeChat.id ? c : { ...c, messages: c.messages.filter((m) => m.id !== msgId) })));
     setSelectedMsgId(null);
-    await apiFetch(`/api/rooms/${encodeURIComponent(activeChat.id)}/messages/${encodeURIComponent(msgId)}`, { method: 'DELETE' }).catch(() => {});
+    try {
+      await softDeleteChatMessageDoc(activeChat.id, msgId);
+    } catch (err) {
+      showToast(friendlyFirebaseError(err));
+    }
   };
 
   const reactToMessage = async (msgId: string, emoji: string) => {
-    if (!activeChat) return;
-    setChats((prev) =>
-      prev.map((c) =>
-        c.id !== activeChat.id
-          ? c
-          : {
-              ...c,
-              messages: c.messages.map((m) =>
-                m.id !== msgId
-                  ? m
-                  : {
-                      ...m,
-                      reactions: (m.reactions || []).includes(emoji) ? (m.reactions || []).filter((x) => x !== emoji) : [...(m.reactions || []), emoji],
-                    },
-              ),
-            },
-      ),
-    );
+    if (!activeChat || !fbUid) return;
     setSelectedMsgId(null);
-    await apiFetch(`/api/rooms/${encodeURIComponent(activeChat.id)}/messages/${encodeURIComponent(msgId)}/react`, {
-      method: 'POST',
-      body: JSON.stringify({ emoji }),
-    }).catch(() => {});
+    try {
+      await toggleReactionDoc(activeChat.id, msgId, fbUid, emoji);
+    } catch (err) {
+      showToast(friendlyFirebaseError(err));
+    }
   };
 
   const starMessage = async (m: Msg) => {
-    if (!activeChat) return;
-    const r = await apiFetch('/api/starred', {
-      method: 'POST',
-      body: JSON.stringify({
+    if (!activeChat || !fbUid) return;
+    setSelectedMsgId(null);
+    try {
+      await addStarredToFirestore(fbUid, {
         msgId: m.id,
         roomId: activeChat.id,
         roomName: activeChat.name,
         senderName: m.sender === 'me' ? currentUser?.name || 'You' : m.senderName || activeChat.name,
         text: m.text,
         time: m.time,
-      }),
-    });
-    if (r.ok) {
-      const d = (await r.json()) as { items?: StarredItem[] };
-      if (d.items) setStarred(d.items);
+      });
       showToast('Message starred.');
+    } catch (err) {
+      showToast(friendlyFirebaseError(err));
     }
-    setSelectedMsgId(null);
   };
 
   const handleAttachFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1317,49 +1380,70 @@ export default function App() {
     }
   };
 
-  // Actions
-  const openDirectWithUser = async (user: DirectoryUser) => {
-    const r = await apiFetch('/api/chats/direct', { method: 'POST', body: JSON.stringify({ userId: user.id }) });
-    const d = (await r.json().catch(() => ({}))) as { chat?: { id: string } };
-    if (!r.ok || !d.chat) {
-      showToast('Could not start chat.');
+  // Instagram-style exact User ID lookup & request actions
+  const handleExactUserSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = exactLookupQuery.trim().toLowerCase().replace(/^@/, '');
+    setExactLookupError('');
+    setExactLookupResult(null);
+    setExactLookupAttempted(false);
+    if (!/^[a-z0-9_]{3,20}$/.test(cleaned)) {
+      setExactLookupError('Enter exact User ID (3–20 lowercase letters, numbers, or _).');
       return;
     }
-    await loadChats();
-    setActiveId(d.chat.id);
-    setTab('chats');
-    setMobileChatOpen(true);
-    setShowNewChatModal(false);
+    if (!fbUid) return;
+    setExactLookupBusy(true);
+    try {
+      const found = await lookupExactUserByUsername(cleaned, fbUid);
+      setExactLookupAttempted(true);
+      setExactLookupResult(found);
+    } catch (err) {
+      setExactLookupError(friendlyFirebaseError(err));
+    } finally {
+      setExactLookupBusy(false);
+    }
+  };
+
+  const openDirectWithUser = async (user: DirectoryUser) => {
+    if (!fbUid) return;
+    try {
+      const chatId = await ensureDirectChat(fbUid, user.id);
+      setActiveId(chatId);
+      setTab('chats');
+      setMobileChatOpen(true);
+      setShowNewChatModal(false);
+    } catch (err) {
+      showToast(friendlyFirebaseError(err));
+    }
   };
 
   const createGroupChat = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!groupNameInput.trim()) return;
-    const r = await apiFetch('/api/chats/group', { method: 'POST', body: JSON.stringify({ name: groupNameInput.trim(), memberIds: selectedGroupMembers }) });
-    const d = (await r.json().catch(() => ({}))) as { chat?: { id: string }; error?: string };
-    if (!r.ok || !d.chat) {
-      showToast(d.error || 'Could not create group.');
-      return;
+    if (!groupNameInput.trim() || !fbUid) return;
+    try {
+      const chatId = await createGroupChatDoc(fbUid, groupNameInput.trim(), selectedGroupMembers);
+      setActiveId(chatId);
+      setTab('chats');
+      setMobileChatOpen(true);
+      setShowNewGroupModal(false);
+      setGroupNameInput('');
+      setSelectedGroupMembers([]);
+    } catch (err) {
+      showToast(friendlyFirebaseError(err));
     }
-    await loadChats();
-    setActiveId(d.chat.id);
-    setTab('chats');
-    setMobileChatOpen(true);
-    setShowNewGroupModal(false);
-    setGroupNameInput('');
-    setSelectedGroupMembers([]);
   };
 
   const createCommunity = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!communityNameInput.trim()) return;
-    const r = await apiFetch('/api/communities', { method: 'POST', body: JSON.stringify({ name: communityNameInput.trim(), description: communityDescInput.trim() }) });
-    if (r.ok) {
+    if (!communityNameInput.trim() || !currentUser) return;
+    try {
+      await createCommunityDoc(currentUser, communityNameInput.trim(), communityDescInput.trim());
       setCommunityNameInput('');
       setCommunityDescInput('');
       setShowNewCommunityModal(false);
-      await loadExtras();
       showToast('Community created.');
+    } catch (err) {
+      showToast(friendlyFirebaseError(err));
     }
   };
 
@@ -1381,14 +1465,15 @@ export default function App() {
 
   const handleScheduleCall = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!schedTitle.trim() || !schedWhen.trim()) return;
-    const r = await apiFetch('/api/scheduled-calls', { method: 'POST', body: JSON.stringify({ title: schedTitle.trim(), scheduledFor: schedWhen.trim(), kind: schedKind }) });
-    if (r.ok) {
+    if (!schedTitle.trim() || !schedWhen.trim() || !currentUser) return;
+    try {
+      await createScheduledCallDoc(currentUser, schedTitle.trim(), schedWhen.trim(), schedKind);
       setSchedTitle('');
       setSchedWhen('');
       setShowScheduleCallModal(false);
-      await loadCalls();
       showToast('Call scheduled.');
+    } catch (err) {
+      showToast(friendlyFirebaseError(err));
     }
   };
 
@@ -1415,6 +1500,15 @@ export default function App() {
   /* ==========================================================================
    * 1. Brevo Gmail 6-Digit OTP Sign-In Screen (With Futuristic 8D Logo)
    * ======================================================================== */
+  if (!authReady) {
+    return (
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-3 bg-[#070d11] text-[#e9edef]">
+        <img src="/dostify-logo.png" alt="Dostify" className="h-14 w-14 rounded-2xl object-cover ring-1 ring-[#00e5a0]/40" />
+        <p className="text-xs text-[#8696a0]">Loading Dostify…</p>
+      </div>
+    );
+  }
+
   if (!currentUser) {
     return (
       <div className="flex min-h-[100dvh] flex-col bg-[#f0f2f5] text-[#111b21] dark:bg-[#070d11] dark:text-[#e9edef]">
@@ -1453,46 +1547,60 @@ export default function App() {
                   Apne Log, Apni Duniya.
                 </h1>
                 <p className="mt-3 text-sm leading-relaxed text-[#b7c7cf]">
-                  Private messaging, voice notes, 24-hour status, communities, and crystal-clear audio &amp; video calls — installable right on your phone.
+                  Private messaging, DP profiles, voice notes, 24-hour status, communities, and crystal-clear audio &amp; video calls — permanently stored in Firestore.
                 </p>
               </div>
               <div className="mt-8 space-y-2.5 text-xs text-[#b7c7cf]">
-                <div className="flex items-center gap-2"><Lock className="h-4 w-4 text-[#00e5a0]" /> Gmail 6-digit OTP sign-in only (no mobile number)</div>
+                <div className="flex items-center gap-2"><Lock className="h-4 w-4 text-[#00e5a0]" /> Exact @username search only — zero public suggestions</div>
                 <div className="flex items-center gap-2"><Bell className="h-4 w-4 text-[#00e5a0]" /> Background call notifications when in Recents</div>
               </div>
             </div>
 
             <div className="p-7 sm:p-10">
-              <h2 className="text-xl font-bold">{otpStep === 'email' ? 'Sign in with Gmail' : 'Enter 6-digit code'}</h2>
+              <h2 className="text-xl font-bold">{otpStep === 'email' ? 'Sign in to Dostify' : 'Enter 6-digit code'}</h2>
               <p className="mt-1 text-xs text-[#667781] dark:text-[#8696a0]">
                 {otpStep === 'email'
-                  ? 'We will send a one-time verification code to your inbox.'
+                  ? 'Continue with Google for instant permanent sync, or use Gmail 6-digit OTP.'
                   : `Sent to ${emailInput.trim().toLowerCase()}. Check inbox or spam.`}
               </p>
 
               {otpStep === 'email' ? (
-                <form onSubmit={handleSendOtp} className="mt-6 space-y-4">
-                  <div>
-                    <label className="text-xs font-semibold text-[#54656f] dark:text-[#aebac1]">Gmail address</label>
-                    <input
-                      type="email"
-                      required
-                      autoFocus
-                      value={emailInput}
-                      onChange={(e) => setEmailInput(e.target.value)}
-                      placeholder="yourname@gmail.com"
-                      className="mt-1.5 w-full rounded-xl border border-[#d1d7db] bg-[#f8fafc] px-4 py-3 text-sm outline-none focus:border-[#00a884] dark:border-[#2a3942] dark:bg-[#111b21]"
-                    />
-                  </div>
-                  {authError && <div className="rounded-xl bg-red-500/10 px-3.5 py-2.5 text-xs text-red-600 dark:text-red-400">{authError}</div>}
+                <div className="mt-6 space-y-4">
                   <button
-                    type="submit"
-                    disabled={authBusy}
-                    className="w-full rounded-xl bg-[#008069] py-3 text-sm font-semibold text-white transition hover:bg-[#016c58] disabled:opacity-60"
+                    type="button"
+                    disabled={googleBusy}
+                    onClick={() => void handleGoogleSignIn()}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#008069] py-3 text-sm font-semibold text-white transition hover:bg-[#016c58] disabled:opacity-60"
                   >
-                    {authBusy ? 'Sending code…' : 'Send 6-digit code'}
+                    {googleBusy ? 'Connecting Google…' : 'Continue with Google (Gmail)'}
                   </button>
-                </form>
+                  <div className="flex items-center gap-3 text-[11px] text-[#667781] dark:text-[#8696a0]">
+                    <span className="h-px flex-1 bg-[#e2e8f0] dark:bg-[#222e35]" />
+                    <span>or Gmail OTP</span>
+                    <span className="h-px flex-1 bg-[#e2e8f0] dark:bg-[#222e35]" />
+                  </div>
+                  <form onSubmit={handleSendOtp} className="space-y-3">
+                    <div>
+                      <label className="text-xs font-semibold text-[#54656f] dark:text-[#aebac1]">Gmail address</label>
+                      <input
+                        type="email"
+                        required
+                        value={emailInput}
+                        onChange={(e) => setEmailInput(e.target.value)}
+                        placeholder="yourname@gmail.com"
+                        className="mt-1.5 w-full rounded-xl border border-[#d1d7db] bg-[#f8fafc] px-4 py-3 text-sm outline-none focus:border-[#00a884] dark:border-[#2a3942] dark:bg-[#111b21]"
+                      />
+                    </div>
+                    {authError && <div className="rounded-xl bg-red-500/10 px-3.5 py-2.5 text-xs text-red-600 dark:text-red-400">{authError}</div>}
+                    <button
+                      type="submit"
+                      disabled={authBusy}
+                      className="w-full rounded-xl border border-[#d1d7db] py-2.5 text-sm font-semibold transition hover:bg-[#f0f2f5] disabled:opacity-60 dark:border-[#2a3942] dark:hover:bg-[#182229]"
+                    >
+                      {authBusy ? 'Sending code…' : 'Send 6-digit code'}
+                    </button>
+                  </form>
+                </div>
               ) : (
                 <form onSubmit={handleVerifyOtp} className="mt-6 space-y-4">
                   <div className="grid grid-cols-6 gap-2">
@@ -1566,12 +1674,48 @@ export default function App() {
               <p className="text-xs text-[#667781] dark:text-[#8696a0]">{currentUser.email}</p>
             </div>
           </div>
+          <div className="flex flex-col items-center gap-2 py-1">
+            <div className="relative">
+              <AvatarCircle
+                name={profileName || profileUsername || 'D'}
+                hue={1}
+                photoUrl={onboardingDpDataUrl || fbPhoto || undefined}
+                size={84}
+              />
+              <button
+                type="button"
+                onClick={() => onboardingDpInputRef.current?.click()}
+                className="absolute right-0 bottom-0 flex h-8 w-8 items-center justify-center rounded-full bg-[#00a884] text-[#0b141a] shadow-lg ring-2 ring-white dark:ring-[#111b21]"
+                aria-label="Upload DP"
+              >
+                <Camera className="h-4 w-4" />
+              </button>
+              <input
+                ref={onboardingDpInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  try {
+                    const url = await compressImageToAvatarDataUrl(file);
+                    setOnboardingDpDataUrl(url);
+                  } catch (err) {
+                    setProfileError(friendlyFirebaseError(err));
+                  }
+                }}
+              />
+            </div>
+            <span className="text-xs text-[#667781] dark:text-[#8696a0]">Tap camera to add your DP (optional)</span>
+          </div>
           <div>
             <label className="text-xs font-semibold">Full name</label>
             <input required value={profileName} onChange={(e) => setProfileName(e.target.value)} placeholder="Your name" className="mt-1 w-full rounded-xl border border-[#d1d7db] bg-transparent px-3.5 py-2.5 text-sm outline-none focus:border-[#00a884] dark:border-[#2a3942]" />
           </div>
           <div>
-            <label className="text-xs font-semibold">Username</label>
+            <label className="text-xs font-semibold">Unique User ID (@username)</label>
             <input required value={profileUsername} onChange={(e) => setProfileUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))} placeholder="your_username" className="mt-1 w-full rounded-xl border border-[#d1d7db] bg-transparent px-3.5 py-2.5 text-sm outline-none focus:border-[#00a884] dark:border-[#2a3942]" />
           </div>
           <div>
@@ -1580,7 +1724,10 @@ export default function App() {
           </div>
           {profileError && <div className="rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-500">{profileError}</div>}
           <button type="submit" disabled={profileSaving} className="w-full rounded-xl bg-[#008069] py-3 text-sm font-semibold text-white hover:bg-[#016c58] disabled:opacity-60">
-            {profileSaving ? 'Saving…' : 'Start using Dostify'}
+            {profileSaving ? 'Saving permanently…' : 'Start using Dostify'}
+          </button>
+          <button type="button" onClick={() => void handleSignOut()} className="w-full py-1.5 text-xs text-[#667781] hover:underline">
+            Sign out
           </button>
         </form>
       </div>
@@ -1671,7 +1818,7 @@ export default function App() {
             title={currentUser.name || currentUser.username}
             className="mt-1"
           >
-            <AvatarCircle name={currentUser.name || currentUser.username} hue={currentUser.avatarHue} size={34} />
+            <AvatarCircle name={currentUser.name || currentUser.username} hue={currentUser.avatarHue} photoUrl={currentUser.photoUrl} size={34} />
           </button>
         </div>
       </aside>
@@ -1705,10 +1852,16 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setShowNewChatModal(true)}
-                    className="flex h-10 w-10 items-center justify-center rounded-full text-[#54656f] hover:bg-black/5 dark:text-[#e9edef] dark:hover:bg-white/10"
-                    aria-label="New chat"
+                    className="relative flex h-10 w-10 items-center justify-center rounded-full text-[#54656f] hover:bg-black/5 dark:text-[#e9edef] dark:hover:bg-white/10"
+                    aria-label="Find by User ID & Requests"
+                    title="Find by @username & Requests"
                   >
-                    <Camera className="h-5 w-5" />
+                    <UserPlus className="h-5 w-5" />
+                    {incomingRequests.length > 0 && (
+                      <span className="absolute top-1 right-1 min-w-[16px] rounded-full bg-[#00a884] px-1 text-center text-[10px] font-bold text-[#0b141a]">
+                        {incomingRequests.length}
+                      </span>
+                    )}
                   </button>
                   <button
                     type="button"
@@ -1829,7 +1982,7 @@ export default function App() {
                           activeId === c.id ? 'bg-[#f0f2f5] dark:bg-[#202c33]' : 'hover:bg-[#f5f6f6] dark:hover:bg-[#111b21]'
                         }`}
                       >
-                        <AvatarCircle name={c.name} hue={c.hue} size={48} online={c.online} />
+                        <AvatarCircle name={c.name} hue={c.hue} photoUrl={c.photoUrl} size={48} online={c.online} />
                         <div className="min-w-0 flex-1 border-b border-[#e9edef]/70 pb-3 dark:border-[#182229]">
                           <div className="flex items-center justify-between gap-2">
                             <span className="truncate text-[16px] font-semibold">{c.name}</span>
@@ -1902,7 +2055,7 @@ export default function App() {
                       >
                         <ChevronLeft className="h-5 w-5" />
                       </button>
-                      <AvatarCircle name={activeChat.name} hue={activeChat.hue} size={38} online={otherOnlinePeers.length > 0 || activeChat.online} />
+                      <AvatarCircle name={activeChat.name} hue={activeChat.hue} photoUrl={activeChat.photoUrl} size={38} online={otherOnlinePeers.length > 0 || activeChat.online} />
                       <div className="min-w-0">
                         <div className="truncate text-[15px] font-semibold">{activeChat.name}</div>
                         <div className="truncate text-[11px] text-[#667781] dark:text-[#8696a0]">
@@ -2178,12 +2331,13 @@ export default function App() {
                       <form
                         onSubmit={async (e) => {
                           e.preventDefault();
-                          if (!statusDraft.trim()) return;
-                          const r = await apiFetch('/api/statuses', { method: 'POST', body: JSON.stringify({ text: statusDraft.trim(), bg: statusBg }) });
-                          if (r.ok) {
+                          if (!statusDraft.trim() || !currentUser) return;
+                          try {
+                            await postStatusToFirestore(currentUser, statusDraft.trim(), statusBg);
                             setStatusDraft('');
                             setShowStatusComposer(false);
-                            await loadUpdates();
+                          } catch (err) {
+                            showToast(friendlyFirebaseError(err));
                           }
                         }}
                         className="space-y-3 rounded-2xl border border-[#e2e8f0] p-4 dark:border-[#202c33] dark:bg-[#111b21]"
@@ -2220,11 +2374,12 @@ export default function App() {
                     <form
                       onSubmit={async (e) => {
                         e.preventDefault();
-                        if (!postDraft.trim()) return;
-                        const r = await apiFetch('/api/posts', { method: 'POST', body: JSON.stringify({ text: postDraft.trim() }) });
-                        if (r.ok) {
+                        if (!postDraft.trim() || !currentUser) return;
+                        try {
+                          await createPostToFirestore(currentUser, postDraft.trim());
                           setPostDraft('');
-                          await loadUpdates();
+                        } catch (err) {
+                          showToast(friendlyFirebaseError(err));
                         }
                       }}
                       className="space-y-2.5 rounded-2xl border border-[#e9edef] p-4 dark:border-[#202c33] dark:bg-[#111b21]"
@@ -2246,8 +2401,8 @@ export default function App() {
                             <button
                               type="button"
                               onClick={async () => {
-                                await apiFetch(`/api/posts/${encodeURIComponent(p.id)}/like`, { method: 'POST' });
-                                await loadUpdates();
+                                if (!fbUid) return;
+                                await togglePostLike(p.id, fbUid, liked).catch((err) => showToast(friendlyFirebaseError(err)));
                               }}
                               className={`mt-3 inline-flex items-center gap-1.5 text-xs font-semibold ${liked ? 'text-[#d93848]' : 'text-[#667781]'}`}
                             >
@@ -2294,8 +2449,8 @@ export default function App() {
                         <button
                           type="button"
                           onClick={async () => {
-                            await apiFetch(`/api/communities/${encodeURIComponent(com.id)}/join`, { method: 'POST' });
-                            await loadExtras();
+                            if (!fbUid) return;
+                            await toggleCommunityMember(com.id, fbUid, joined).catch((err) => showToast(friendlyFirebaseError(err)));
                           }}
                           className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold ${joined ? 'bg-[#103529] text-[#00e5a0]' : 'bg-[#00a884] text-[#0b141a]'}`}
                         >
@@ -2424,9 +2579,11 @@ export default function App() {
             onSectionChange={setSettingsSection}
             onBackToChats={() => setTab('chats')}
             onSaveProfile={saveProfileRequest}
-            onSignOut={handleSignOut}
+            onUploadAvatar={handleUploadAvatar}
+            onRemoveAvatar={handleRemoveAvatar}
+            onSignOut={() => void handleSignOut()}
             chats={chats}
-            directoryUsers={directoryUsers}
+            directoryUsers={friends}
             devices={devices}
             pushCount={pushCount}
             pushPermission={pushPermission}
@@ -2434,8 +2591,8 @@ export default function App() {
             onTestPush={handleTestPush}
             starred={starred}
             onUnstar={async (msgId) => {
-              const r = await apiFetch(`/api/starred/${encodeURIComponent(msgId)}`, { method: 'DELETE' });
-              if (r.ok) setStarred(((await r.json()) as { items?: StarredItem[] }).items || []);
+              if (!fbUid) return;
+              await removeStarredFromFirestore(fbUid, msgId).catch((err) => showToast(friendlyFirebaseError(err)));
             }}
             onOpenChatRoom={(roomId) => {
               setActiveId(roomId);
@@ -2444,29 +2601,28 @@ export default function App() {
             }}
             events={events}
             onCreateEvent={async (title, dateTime, location, notes) => {
-              const r = await apiFetch('/api/events', { method: 'POST', body: JSON.stringify({ title, dateTime, location, notes }) });
-              if (r.ok) await loadExtras();
+              if (!currentUser) return;
+              await createEventDoc(currentUser, title, dateTime, location, notes).catch((err) => showToast(friendlyFirebaseError(err)));
             }}
             onToggleRsvp={async (id) => {
-              await apiFetch(`/api/events/${encodeURIComponent(id)}/rsvp`, { method: 'POST' });
-              await loadExtras();
+              if (!fbUid) return;
+              const ev = events.find((e) => e.id === id);
+              await toggleEventRsvpDoc(id, fbUid, Boolean(ev?.goingIds.includes(fbUid))).catch((err) => showToast(friendlyFirebaseError(err)));
             }}
             onDeleteEvent={async (id) => {
-              await apiFetch(`/api/events/${encodeURIComponent(id)}`, { method: 'DELETE' });
-              await loadExtras();
+              await deleteEventDoc(id).catch((err) => showToast(friendlyFirebaseError(err)));
             }}
             broadcasts={broadcasts}
             onCreateBroadcast={async (name, recipientIds) => {
-              const r = await apiFetch('/api/broadcasts', { method: 'POST', body: JSON.stringify({ name, recipientIds }) });
-              if (r.ok) await loadExtras();
+              if (!fbUid) return;
+              await createBroadcastDoc(fbUid, name, recipientIds).catch((err) => showToast(friendlyFirebaseError(err)));
             }}
             onSendBroadcast={async (id, text) => {
-              const r = await apiFetch(`/api/broadcasts/${encodeURIComponent(id)}/send`, { method: 'POST', body: JSON.stringify({ text }) });
-              if (r.ok) showToast('Broadcast sent.');
+              await updateBroadcastSentDoc(id, text).catch((err) => showToast(friendlyFirebaseError(err)));
+              showToast('Broadcast saved.');
             }}
             onDeleteBroadcast={async (id) => {
-              await apiFetch(`/api/broadcasts/${encodeURIComponent(id)}`, { method: 'DELETE' });
-              await loadExtras();
+              await deleteBroadcastDoc(id).catch((err) => showToast(friendlyFirebaseError(err)));
             }}
             isInstallable={isInstallable}
             isInstalled={isInstalled}
@@ -2522,36 +2678,168 @@ export default function App() {
       {/* ---------------- Modals ---------------- */}
       {showNewChatModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl dark:bg-[#111b21]">
+          <div className="flex max-h-[88dvh] w-full max-w-md flex-col rounded-2xl bg-white p-5 shadow-2xl dark:bg-[#111b21]">
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold">New chat</h3>
-              <button type="button" onClick={() => setShowNewChatModal(false)}><X className="h-5 w-5" /></button>
+              <h3 className="text-lg font-bold">Find User &amp; Requests</h3>
+              <button type="button" onClick={() => setShowNewChatModal(false)} aria-label="Close"><X className="h-5 w-5" /></button>
             </div>
-            <input
-              value={directoryQuery}
-              onChange={(e) => {
-                setDirectoryQuery(e.target.value);
-                void loadDirectory(e.target.value);
-              }}
-              placeholder="Search name, @username, or Gmail"
-              className="mt-3 w-full rounded-xl border border-[#d1d7db] bg-transparent px-3.5 py-2.5 text-sm outline-none focus:border-[#00a884] dark:border-[#2a3942]"
-              autoFocus
-            />
-            <div className="mt-3 max-h-64 space-y-1.5 overflow-y-auto">
-              {directoryUsers.length === 0 ? (
-                <div className="py-8 text-center text-xs text-[#667781] dark:text-[#8696a0]">No registered Dostify users matched yet. Invite a friend with your link!</div>
-              ) : (
-                directoryUsers.map((u) => (
-                  <button key={u.id} type="button" onClick={() => void openDirectWithUser(u)} className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left hover:bg-[#f0f2f5] dark:hover:bg-[#202c33]">
-                    <AvatarCircle name={u.name} hue={u.avatarHue} size={40} online={u.online} />
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-semibold">{u.name}</div>
-                      <div className="truncate text-xs text-[#667781] dark:text-[#8696a0]">@{u.username}</div>
+            <p className="mt-1 text-xs text-[#667781] dark:text-[#8696a0]">
+              No suggestions shown. Enter an exact @username to send a request (Instagram style).
+            </p>
+            <form onSubmit={handleExactUserSearch} className="mt-3 flex gap-2">
+              <input
+                value={exactLookupQuery}
+                onChange={(e) => {
+                  setExactLookupQuery(e.target.value);
+                  setExactLookupError('');
+                  setExactLookupAttempted(false);
+                }}
+                placeholder="Exact @username / User ID"
+                className="min-w-0 flex-1 rounded-xl border border-[#d1d7db] bg-transparent px-3.5 py-2.5 text-sm outline-none focus:border-[#00a884] dark:border-[#2a3942]"
+                autoFocus
+              />
+              <button
+                type="submit"
+                disabled={exactLookupBusy}
+                className="shrink-0 rounded-xl bg-[#008069] px-4 py-2 text-xs font-semibold text-white hover:bg-[#016c58] disabled:opacity-60"
+              >
+                {exactLookupBusy ? '…' : 'Search'}
+              </button>
+            </form>
+            {exactLookupError && (
+              <div className="mt-2 rounded-lg bg-red-500/10 px-3 py-1.5 text-xs text-red-500">{exactLookupError}</div>
+            )}
+
+            <div className="mt-3 flex-1 space-y-4 overflow-y-auto pr-0.5">
+              {/* Exact Lookup Result Card */}
+              {exactLookupAttempted && (
+                <div>
+                  <div className="mb-1.5 text-[11px] font-semibold tracking-wide text-[#667781] uppercase dark:text-[#8696a0]">Result</div>
+                  {!exactLookupResult ? (
+                    <div className="rounded-xl border border-[#e9edef] px-3.5 py-3 text-center text-xs text-[#667781] dark:border-[#202c33] dark:text-[#8696a0]">
+                      No user found with exact ID @{exactLookupQuery.trim().toLowerCase().replace(/^@/, '')}.
                     </div>
-                  </button>
-                ))
+                  ) : (() => {
+                    const u = exactLookupResult;
+                    const isFriend = friends.some((f) => f.id === u.id);
+                    const isOut = outgoingRequests.some((r) => r.to === u.id);
+                    const isIn = incomingRequests.some((r) => r.from === u.id);
+                    return (
+                      <div className="flex items-center justify-between gap-3 rounded-xl border border-[#00a884]/35 bg-[#e7f6f2]/50 p-3 dark:bg-[#103529]/35">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <AvatarCircle name={u.name} hue={u.avatarHue} photoUrl={u.photoUrl} size={44} online={u.online} />
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-semibold">{u.name}</div>
+                            <div className="truncate text-xs text-[#667781] dark:text-[#8696a0]">@{u.username}</div>
+                          </div>
+                        </div>
+                        {isFriend ? (
+                          <button type="button" onClick={() => void openDirectWithUser(u)} className="shrink-0 rounded-full bg-[#008069] px-3.5 py-1.5 text-xs font-semibold text-white">
+                            Message
+                          </button>
+                        ) : isIn ? (
+                          <button type="button" onClick={() => fbUid && void acceptFriendRequest(fbUid, u.id).then(() => showToast(`Connected with @${u.username}!`))} className="shrink-0 rounded-full bg-[#00a884] px-3.5 py-1.5 text-xs font-semibold text-[#0b141a]">
+                            Accept
+                          </button>
+                        ) : isOut ? (
+                          <button type="button" onClick={() => fbUid && void cancelFriendRequest(fbUid, u.id).then(() => showToast('Request cancelled.'))} className="shrink-0 rounded-full border border-[#d1d7db] px-3.5 py-1.5 text-xs font-semibold dark:border-[#2a3942]">
+                            Requested
+                          </button>
+                        ) : (
+                          <button type="button" onClick={() => fbUid && void sendFriendRequest(fbUid, u.id).then(() => showToast(`Request sent to @${u.username}`))} className="shrink-0 rounded-full bg-[#008069] px-3.5 py-1.5 text-xs font-semibold text-white">
+                            Send Request
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
               )}
+
+              {/* Incoming Requests */}
+              {incomingRequests.length > 0 && (
+                <div>
+                  <div className="mb-1.5 text-[11px] font-semibold tracking-wide text-[#008069] uppercase dark:text-[#00a884]">
+                    Incoming requests ({incomingRequests.length})
+                  </div>
+                  <div className="space-y-1.5">
+                    {incomingRequests.map((req) => (
+                      <div key={req.id} className="flex items-center justify-between gap-2 rounded-xl border border-[#e9edef] px-3 py-2 dark:border-[#202c33]">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <AvatarCircle name={req.user.name} hue={req.user.avatarHue} photoUrl={req.user.photoUrl} size={38} />
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-semibold">{req.user.name}</div>
+                            <div className="truncate text-xs text-[#667781] dark:text-[#8696a0]">@{req.user.username}</div>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 gap-1.5">
+                          <button type="button" onClick={() => fbUid && void acceptFriendRequest(fbUid, req.from).then(() => showToast(`Now friends with @${req.user.username}!`))} className="rounded-full bg-[#008069] px-3 py-1 text-xs font-semibold text-white">Accept</button>
+                          <button type="button" onClick={() => fbUid && void declineFriendRequest(fbUid, req.from)} className="rounded-full border border-[#d1d7db] px-2.5 py-1 text-xs dark:border-[#2a3942]">Decline</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Outgoing Pending */}
+              {outgoingRequests.length > 0 && (
+                <div>
+                  <div className="mb-1.5 text-[11px] font-semibold tracking-wide text-[#667781] uppercase dark:text-[#8696a0]">
+                    Sent requests ({outgoingRequests.length})
+                  </div>
+                  <div className="space-y-1.5">
+                    {outgoingRequests.map((req) => (
+                      <div key={req.id} className="flex items-center justify-between gap-2 rounded-xl border border-[#e9edef] px-3 py-2 dark:border-[#202c33]">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <AvatarCircle name={req.user.name} hue={req.user.avatarHue} photoUrl={req.user.photoUrl} size={36} />
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-medium">{req.user.name}</div>
+                            <div className="truncate text-xs text-[#667781]">@{req.user.username}</div>
+                          </div>
+                        </div>
+                        <button type="button" onClick={() => fbUid && void cancelFriendRequest(fbUid, req.to)} className="shrink-0 rounded-full border border-[#d1d7db] px-3 py-1 text-xs dark:border-[#2a3942]">
+                          Cancel
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Accepted Friends */}
+              <div>
+                <div className="mb-1.5 text-[11px] font-semibold tracking-wide text-[#667781] uppercase dark:text-[#8696a0]">
+                  Your friends ({friends.length})
+                </div>
+                {friends.length === 0 ? (
+                  <div className="py-5 text-center text-xs text-[#667781] dark:text-[#8696a0]">
+                    Search your friend&apos;s exact @username above to send a request.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {friends.map((u) => (
+                      <div key={u.id} className="flex items-center justify-between gap-2 rounded-xl px-2 py-1.5 hover:bg-[#f0f2f5] dark:hover:bg-[#202c33]">
+                        <button type="button" onClick={() => void openDirectWithUser(u)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
+                          <AvatarCircle name={u.name} hue={u.avatarHue} photoUrl={u.photoUrl} size={38} online={u.online} />
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-semibold">{u.name}</div>
+                            <div className="truncate text-xs text-[#667781]">@{u.username}</div>
+                          </div>
+                        </button>
+                        <button type="button" onClick={() => void openDirectWithUser(u)} className="rounded-full bg-[#008069]/15 px-3 py-1 text-xs font-semibold text-[#008069] dark:text-[#00a884]">
+                          Message
+                        </button>
+                        <button type="button" onClick={() => fbUid && void removeFriendship(fbUid, u.id)} className="p-1 text-[#667781] hover:text-red-500" aria-label="Remove friend">
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
+
             <div className="mt-3 flex gap-2 border-t border-[#e9edef] pt-3 dark:border-[#202c33]">
               <button type="button" onClick={() => { setShowNewChatModal(false); setShowNewGroupModal(true); }} className="flex-1 rounded-xl bg-[#f0f2f5] py-2 text-xs font-semibold dark:bg-[#202c33]">New group</button>
               <button type="button" onClick={() => void copyInviteLink()} className="flex-1 rounded-xl bg-[#008069] py-2 text-xs font-semibold text-white">Copy invite link</button>
@@ -2566,15 +2854,22 @@ export default function App() {
             <div className="flex items-center justify-between"><h3 className="text-lg font-bold">New group</h3><button type="button" onClick={() => setShowNewGroupModal(false)}><X className="h-5 w-5" /></button></div>
             <input required value={groupNameInput} onChange={(e) => setGroupNameInput(e.target.value)} placeholder="Group name" className="w-full rounded-xl border border-[#d1d7db] bg-transparent px-3.5 py-2.5 text-sm dark:border-[#2a3942]" />
             <div className="max-h-40 space-y-1 overflow-y-auto">
-              {directoryUsers.map((u) => {
-                const picked = selectedGroupMembers.includes(u.id);
-                return (
-                  <button key={u.id} type="button" onClick={() => setSelectedGroupMembers((p) => (picked ? p.filter((x) => x !== u.id) : [...p, u.id]))} className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm ${picked ? 'bg-[#00a884]/15 font-semibold' : ''}`}>
-                    <span>{u.name}</span>
-                    {picked && <Check className="h-4 w-4 text-[#00a884]" />}
-                  </button>
-                );
-              })}
+              {friends.length === 0 ? (
+                <div className="py-4 text-center text-xs text-[#667781]">Add friends first using exact @username search.</div>
+              ) : (
+                friends.map((u) => {
+                  const picked = selectedGroupMembers.includes(u.id);
+                  return (
+                    <button key={u.id} type="button" onClick={() => setSelectedGroupMembers((p) => (picked ? p.filter((x) => x !== u.id) : [...p, u.id]))} className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm ${picked ? 'bg-[#00a884]/15 font-semibold' : ''}`}>
+                      <span className="flex items-center gap-2">
+                        <UserCheck className="h-4 w-4 text-[#00a884]" />
+                        {u.name} (@{u.username})
+                      </span>
+                      {picked && <Check className="h-4 w-4 text-[#00a884]" />}
+                    </button>
+                  );
+                })
+              )}
             </div>
             <button type="submit" className="w-full rounded-xl bg-[#008069] py-2.5 text-sm font-semibold text-white">Create group</button>
           </form>

@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
-  Accessibility, ArrowLeft, Bell, Calendar, Check, ChevronRight, Database,
+  Accessibility, ArrowLeft, Bell, Calendar, Camera, Check, ChevronRight, Database,
   Download, Globe, HardDrive, HelpCircle, KeyRound, Laptop, List, Lock, LogOut,
   Megaphone, MessageSquare, Moon, Palette, Plus, QrCode, Radio, Search,
   Share2, Smartphone, Smile, Star, Sun, Trash2, UserPlus,
@@ -27,6 +27,8 @@ interface SettingsViewProps {
   onSectionChange: (next: SettingsSection) => void;
   onBackToChats: () => void;
   onSaveProfile: (name: string, username: string, about: string) => Promise<string | null>;
+  onUploadAvatar: (file: File) => Promise<string | null>;
+  onRemoveAvatar: () => Promise<string | null>;
   onSignOut: () => void;
   chats: ChatThread[];
   directoryUsers: DirectoryUser[];
@@ -103,6 +105,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSectionChange,
   onBackToChats,
   onSaveProfile,
+  onUploadAvatar,
+  onRemoveAvatar,
   onSignOut,
   chats,
   directoryUsers,
@@ -139,6 +143,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [editAbout, setEditAbout] = useState(currentUser.about);
   const [profileErr, setProfileErr] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
+  const [uploadingDp, setUploadingDp] = useState(false);
+  const dpInputRef = useRef<HTMLInputElement | null>(null);
 
   // Event composer state
   const [evTitle, setEvTitle] = useState('');
@@ -295,10 +301,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onSectionChange('profile')}
-                  className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-2xl font-bold text-white"
+                  className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full text-2xl font-bold text-white ring-2 ring-[#00a884]/25"
                   style={{ backgroundColor: bg }}
                 >
-                  {initial}
+                  {currentUser.photoUrl ? (
+                    <img src={currentUser.photoUrl} alt={currentUser.name || 'DP'} className="h-full w-full object-cover" />
+                  ) : (
+                    initial
+                  )}
                 </button>
                 <div className="min-w-0 flex-1">
                   <button
@@ -407,15 +417,75 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           {section === 'profile' && (
             <form onSubmit={handleProfileSave} className="space-y-4 p-5">
-              <div className="flex items-center gap-4">
-                <img
-                  src="/dostify-logo.png"
-                  alt="Dostify 8D logo"
-                  className="h-16 w-16 rounded-2xl object-cover ring-1 ring-[#00a884]/30"
-                />
-                <div className="min-w-0">
+              <div className="flex flex-col items-center gap-3 pb-2 sm:flex-row sm:items-center sm:gap-5">
+                <div className="relative">
+                  <div
+                    className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-full text-3xl font-bold text-white ring-2 ring-[#00a884]/40 shadow-md"
+                    style={{ backgroundColor: bg }}
+                  >
+                    {currentUser.photoUrl ? (
+                      <img src={currentUser.photoUrl} alt="Your DP" className="h-full w-full object-cover" />
+                    ) : (
+                      initial
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={uploadingDp}
+                    onClick={() => dpInputRef.current?.click()}
+                    className="absolute right-0 bottom-0 flex h-8 w-8 items-center justify-center rounded-full bg-[#00a884] text-[#0b141a] shadow-lg ring-2 ring-white transition hover:bg-[#029c7a] dark:ring-[#0b141a]"
+                    aria-label="Change profile photo"
+                  >
+                    <Camera className="h-4 w-4" />
+                  </button>
+                  <input
+                    ref={dpInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      setProfileErr('');
+                      setUploadingDp(true);
+                      const err = await onUploadAvatar(file);
+                      setUploadingDp(false);
+                      if (err) setProfileErr(err);
+                      else onShowToast('Profile photo (DP) updated.');
+                    }}
+                  />
+                </div>
+                <div className="min-w-0 text-center sm:text-left">
                   <div className="truncate font-semibold">{currentUser.email}</div>
-                  <div className="text-xs text-[#667781] dark:text-[#8696a0]">Verified Gmail account</div>
+                  <div className="text-xs text-[#667781] dark:text-[#8696a0]">@{currentUser.username} · Saved permanently</div>
+                  <div className="mt-2.5 flex flex-wrap justify-center gap-2 sm:justify-start">
+                    <button
+                      type="button"
+                      disabled={uploadingDp}
+                      onClick={() => dpInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#e7f6f2] px-3.5 py-1.5 text-xs font-semibold text-[#008069] dark:bg-[#103529] dark:text-[#00e5a0]"
+                    >
+                      <Camera className="h-3.5 w-3.5" />
+                      {uploadingDp ? 'Uploading DP…' : currentUser.photoUrl ? 'Change DP' : 'Add DP'}
+                    </button>
+                    {currentUser.photoUrl && (
+                      <button
+                        type="button"
+                        disabled={uploadingDp}
+                        onClick={async () => {
+                          setUploadingDp(true);
+                          const err = await onRemoveAvatar();
+                          setUploadingDp(false);
+                          if (err) setProfileErr(err);
+                          else onShowToast('Profile photo removed.');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-red-500/30 px-3 py-1.5 text-xs font-semibold text-red-500 hover:bg-red-500/10"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Remove DP
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
               <div>

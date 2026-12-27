@@ -366,7 +366,18 @@ export async function getUser(uid, force = false) {
   if (!force && hit && Date.now() - hit.at < USER_TTL_MS) return hit.data;
   try {
     const snap = await getDoc(doc(db, 'users', uid));
-    const data = snap.exists() ? snap.data() : null;
+    const data = snap.exists() ? { ...snap.data() } : null;
+    if (data && !data.photo) {
+      try {
+        const avSnap = await getDoc(doc(db, 'avatars', uid));
+        if (avSnap.exists()) {
+          const avUrl = avSnap.data()?.dataUrl;
+          if (typeof avUrl === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(avUrl)) {
+            data.photo = avUrl;
+          }
+        }
+      } catch {}
+    }
     if (data) userCache.set(uid, { data, at: Date.now() });
     return data;
   } catch {
@@ -381,8 +392,19 @@ export function useUser(uid, live = false) {
   useEffect(() => {
     if (!uid) { setUser(null); return; }
     if (live) {
-      return onSnapshot(doc(db, 'users', uid), (snap) => {
-        const d = snap.exists() ? snap.data() : null;
+      return onSnapshot(doc(db, 'users', uid), async (snap) => {
+        const d = snap.exists() ? { ...snap.data() } : null;
+        if (d && !d.photo) {
+          try {
+            const avSnap = await getDoc(doc(db, 'avatars', uid));
+            if (avSnap.exists()) {
+              const avUrl = avSnap.data()?.dataUrl;
+              if (typeof avUrl === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(avUrl)) {
+                d.photo = avUrl;
+              }
+            }
+          } catch {}
+        }
         if (d) userCache.set(uid, { data: d, at: Date.now() });
         setUser(d);
       }, () => {});
@@ -461,7 +483,9 @@ export function Avatar({ name, photo, size = 40, online = false }) {
   useEffect(() => { setBroken(false); }, [photo]);
   const hue = [...String(name || '?')].reduce((a, x) => a + x.charCodeAt(0), 0) % 360;
   const initial = (String(name || '?').trim()[0] || '?').toUpperCase();
-  const validPhoto = photo && photo.startsWith('https://') && !broken;
+  const validPhoto = photo && (
+    photo.startsWith('https://') || /^data:image\/(jpeg|png|webp);base64,/.test(photo)
+  ) && !broken;
 
   return html`
     <span class="av-wrap" style=${{ width: size + 'px', height: size + 'px' }}>

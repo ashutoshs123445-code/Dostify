@@ -1,0 +1,292 @@
+{
+  "entities": {
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Maps a unique lowercase username/user ID strictly to one Firebase UID for exact lookup.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public profile record without email PII; never listable, accessible only by exact UID via username lookup.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^[a-z0-9_]{3,20}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "bio": { "type": "string", "maxLength": 200 },
+        "about": { "type": "string", "maxLength": 200 },
+        "college": { "type": "string", "maxLength": 80 },
+        "course": { "type": "string", "maxLength": 80 },
+        "photo": { "type": "string", "maxLength": 600 },
+        "interests": { "type": "array" },
+        "online": { "type": "boolean" },
+        "lastSeen": { "type": "string", "format": "date-time" },
+        "fcmTokens": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "name", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Instagram-style follow/friend request sent after exact username search.",
+      "type": "object",
+      "properties": {
+        "from": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "to": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["from", "to", "createdAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Accepted mutual connection required before creating direct chats.",
+      "type": "object",
+      "properties": {
+        "members": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["members", "createdAt"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "Direct 1-on-1 (friendship gated) or group conversation metadata.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["direct", "group"] },
+        "members": { "type": "array" },
+        "admins": { "type": "array" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 200 },
+        "photo": { "type": "string", "maxLength": 600 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "lastMessage": { "type": "string", "maxLength": 200 },
+        "lastSender": { "type": "string", "maxLength": 128 },
+        "lastMessageType": { "type": "string", "maxLength": 20 },
+        "lastMessageId": { "type": "string", "maxLength": 128 },
+        "lastRead": { "type": "object" },
+        "lastDelivered": { "type": "object" },
+        "typing": { "type": "object" },
+        "recording": { "type": "object" },
+        "unreadCount": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "members", "createdBy", "createdAt", "lastAt", "lastMessage", "lastSender", "lastRead", "lastDelivered", "typing", "recording", "unreadCount"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Persistent message inside a direct or group chat.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 60 },
+        "type": { "type": "string", "enum": ["text", "image", "video", "audio", "file", "call", "status_reply", "system"] },
+        "text": { "type": "string", "maxLength": 4000 },
+        "mediaUrl": { "type": "string", "maxLength": 1000 },
+        "fileName": { "type": "string", "maxLength": 255 },
+        "fileSize": { "type": "number" },
+        "duration": { "type": "number" },
+        "replyTo": { "type": "object" },
+        "reactions": { "type": "object" },
+        "starredBy": { "type": "array" },
+        "deletedFor": { "type": "array" },
+        "deleted": { "type": "boolean" },
+        "edited": { "type": "boolean" },
+        "editedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "type", "text", "createdAt"]
+    },
+    "CallRecord": {
+      "title": "CallRecord",
+      "description": "Audio/video call signaling and permanent call history log.",
+      "type": "object",
+      "properties": {
+        "callerUid": { "type": "string", "maxLength": 128 },
+        "callerName": { "type": "string", "maxLength": 60 },
+        "calleeUid": { "type": "string", "maxLength": 128 },
+        "calleeName": { "type": "string", "maxLength": 60 },
+        "memberUids": { "type": "array" },
+        "chatId": { "type": "string", "maxLength": 128 },
+        "chatType": { "type": "string", "enum": ["direct", "group"] },
+        "chatName": { "type": "string", "maxLength": 60 },
+        "kind": { "type": "string", "enum": ["audio", "video"] },
+        "status": { "type": "string", "enum": ["ringing", "accepted", "rejected", "ended", "missed"] },
+        "roomName": { "type": "string", "minLength": 4, "maxLength": 160, "pattern": "^[a-zA-Z0-9_-]{4,160}$" },
+        "duration": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callerUid", "calleeUid", "memberUids", "chatId", "chatType", "kind", "status", "roomName", "createdAt", "updatedAt"]
+    },
+    "StatusUpdate": {
+      "title": "StatusUpdate",
+      "description": "24-hour status update posted by a user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 20 },
+        "name": { "type": "string", "maxLength": 50 },
+        "photo": { "type": "string", "maxLength": 600 },
+        "type": { "type": "string", "enum": ["text", "image", "video"] },
+        "text": { "type": "string", "maxLength": 700 },
+        "bgColor": { "type": "string", "maxLength": 40 },
+        "mediaUrl": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "name", "type", "createdAt", "expiresAt"]
+    },
+    "FeedPost": {
+      "title": "FeedPost",
+      "description": "Campus/community post update with atomic likes and comments.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 20 },
+        "name": { "type": "string", "maxLength": 50 },
+        "photo": { "type": "string", "maxLength": 600 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "mediaUrl": { "type": "string", "maxLength": 1000 },
+        "mediaType": { "type": "string", "enum": ["", "image", "video"] },
+        "likeCount": { "type": "number" },
+        "commentCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "name", "text", "likeCount", "createdAt"]
+    },
+    "Community": {
+      "title": "Community",
+      "description": "Permanent community hub with member list.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 240 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 50 },
+        "members": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "createdBy", "createdByName", "members", "createdAt"]
+    },
+    "Event": {
+      "title": "Event",
+      "description": "Permanent scheduled event with RSVP list.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "dateTime": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "location": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 50 },
+        "goingIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "dateTime", "createdBy", "createdByName", "goingIds", "createdAt"]
+    },
+    "BroadcastList": {
+      "title": "BroadcastList",
+      "description": "Private owner-only broadcast list persisted permanently.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "recipientIds": { "type": "array" },
+        "lastSentText": { "type": "string", "maxLength": 400 },
+        "lastSentAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "ownerId", "recipientIds", "createdAt"]
+    },
+    "ScheduledCall": {
+      "title": "ScheduledCall",
+      "description": "Persistent upcoming audio/video call room.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "roomId": { "type": "string", "minLength": 3, "maxLength": 100, "pattern": "^[a-zA-Z0-9_-]{3,100}$" },
+        "kind": { "type": "string", "enum": ["audio", "video"] },
+        "scheduledFor": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 50 },
+        "participantUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "roomId", "kind", "scheduledFor", "createdBy", "createdByName", "participantUids", "createdAt"]
+    },
+    "UserSettingsDoc": {
+      "title": "UserSettingsDoc",
+      "description": "Owner-only persistent user preferences.",
+      "type": "object",
+      "properties": {
+        "lastSeenVisible": { "type": "boolean" },
+        "readReceipts": { "type": "boolean" },
+        "disappearingHours": { "type": "number" },
+        "callAlerts": { "type": "boolean" },
+        "messageAlerts": { "type": "boolean" },
+        "vibrate": { "type": "boolean" },
+        "enterToSend": { "type": "boolean" },
+        "wallpaper": { "type": "string", "enum": ["classic", "deep", "minimal"] },
+        "fontSize": { "type": "string", "enum": ["small", "normal", "large"] },
+        "highContrast": { "type": "boolean" },
+        "reduceMotion": { "type": "boolean" },
+        "language": { "type": "string", "enum": ["en", "hinglish"] },
+        "blockedIds": { "type": "array" },
+        "favoriteChatIds": { "type": "array" },
+        "mutedChatIds": { "type": "array" },
+        "pinnedChatIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["updatedAt"]
+    },
+    "StarredMessage": {
+      "title": "StarredMessage",
+      "description": "Owner-only bookmarked message reference.",
+      "type": "object",
+      "properties": {
+        "msgId": { "type": "string", "maxLength": 128 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "roomName": { "type": "string", "maxLength": 60 },
+        "senderName": { "type": "string", "maxLength": 60 },
+        "text": { "type": "string", "maxLength": 1000 },
+        "time": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["msgId", "roomId", "roomName", "senderName", "text", "time", "createdAt"]
+    },
+    "AvatarImage": {
+      "title": "AvatarImage",
+      "description": "Compressed square DP stored per user UID (never listable).",
+      "type": "object",
+      "properties": {
+        "dataUrl": { "type": "string", "maxLength": 150000, "pattern": "^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dataUrl", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/usernames/{uname}": { "schema": { "$ref": "#/entities/UsernameClaim" }, "description": "Exact username-to-uid lookup registry (no listing allowed)." },
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User profiles (no listing allowed, no email PII stored)." },
+    "/avatars/{uid}": { "schema": { "$ref": "#/entities/AvatarImage" }, "description": "Compressed user DP images (no listing allowed)." },
+    "/users/{uid}/settings/{docId}": { "schema": { "$ref": "#/entities/UserSettingsDoc" }, "description": "Owner-only persistent app settings." },
+    "/users/{uid}/starred/{starId}": { "schema": { "$ref": "#/entities/StarredMessage" }, "description": "Owner-only starred messages." },
+    "/requests/{reqId}": { "schema": { "$ref": "#/entities/FriendRequest" }, "description": "Instagram-style incoming/outgoing friend requests." },
+    "/friendships/{fid}": { "schema": { "$ref": "#/entities/Friendship" }, "description": "Accepted mutual friendships." },
+    "/chats/{chatId}": { "schema": { "$ref": "#/entities/Chat" }, "description": "Direct and group chats." },
+    "/chats/{chatId}/messages/{msgId}": { "schema": { "$ref": "#/entities/Message" }, "description": "Persistent chat messages." },
+    "/calls/{callId}": { "schema": { "$ref": "#/entities/CallRecord" }, "description": "Audio/video call history and signaling." },
+    "/statuses/{statusId}": { "schema": { "$ref": "#/entities/StatusUpdate" }, "description": "24-hour status updates." },
+    "/posts/{postId}": { "schema": { "$ref": "#/entities/FeedPost" }, "description": "Feed posts." },
+    "/communities/{communityId}": { "schema": { "$ref": "#/entities/Community" }, "description": "Communities." },
+    "/events/{eventId}": { "schema": { "$ref": "#/entities/Event" }, "description": "Events." },
+    "/broadcasts/{broadcastId}": { "schema": { "$ref": "#/entities/BroadcastList" }, "description": "Private owner-only broadcast lists." },
+    "/scheduled_calls/{schedId}": { "schema": { "$ref": "#/entities/ScheduledCall" }, "description": "Scheduled audio/video calls." }
+  }
+}

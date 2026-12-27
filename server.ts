@@ -910,16 +910,21 @@ app.get('/api/users/search', (req, res) => {
   if (!user) return res.status(401).json({ error: 'Sign in required.' });
 
   const q = String(req.query.q || '').trim().toLowerCase().replace(/^@/, '');
-  const results = Array.from(usersById.values())
-    .filter((u) => {
-      if (u.id === user.id || !u.username || !u.name) return false;
-      if (!q) return true;
-      return u.username.includes(q) || u.name.toLowerCase().includes(q) || u.email === q;
-    })
-    .slice(0, 20)
-    .map(publicUser);
+  if (!/^[a-z0-9_]{3,20}$/.test(q)) {
+    return res.json({ ok: true, users: [] });
+  }
 
-  return res.json({ ok: true, users: results });
+  const targetId = userIdByUsername.get(q);
+  if (!targetId || targetId === user.id) {
+    return res.json({ ok: true, users: [] });
+  }
+
+  const target = usersById.get(targetId);
+  if (!target || !target.username || !target.name) {
+    return res.json({ ok: true, users: [] });
+  }
+
+  return res.json({ ok: true, users: [publicUser(target)] });
 });
 
 /* ---------- Chats (Direct & Group) ---------- */

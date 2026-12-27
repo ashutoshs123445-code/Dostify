@@ -35,6 +35,7 @@ export interface AuthUser {
   name: string;
   username: string;
   about: string;
+  photoUrl?: string;
   avatarHue: number;
   online?: boolean;
   lastSeen?: number;
@@ -45,6 +46,7 @@ export interface DirectoryUser {
   name: string;
   username: string;
   about: string;
+  photoUrl?: string;
   avatarHue: number;
   online: boolean;
   lastSeen: number;
@@ -74,6 +76,7 @@ export interface ChatThread {
   name: string;
   username?: string;
   otherUserId?: string;
+  photoUrl?: string;
   online?: boolean;
   lastSeen?: number;
   memberCount?: number;
